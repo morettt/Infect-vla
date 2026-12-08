@@ -1,0 +1,40 @@
+﻿<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#101a17">
+<title>苔原快递</title>
+<link rel="stylesheet" href="style.css">
+<script defer src="recording.js"></script>
+<script defer src="game.js"></script>
+</head>
+<body>
+<main id="game">
+  <div class="stage">
+    <canvas id="world" width="960" height="540" role="img" aria-label="横版跳跃游戏场景"></canvas>
+    <section id="panel" aria-labelledby="title">
+      <div class="menu"><h1 id="title">苔原<br>快递</h1><button id="primary" type="button">开始</button></div>
+    </section>
+    <div class="bar">
+      <div id="hud" hidden>
+        <b id="route"></b>
+        <div class="stats">
+          <b aria-label="琥珀">◆</b><span id="coins"></span>
+          <b class="heart" aria-label="生命">♥</b><span id="hearts"></span>
+        </div>
+      </div>
+      <div class="actions">
+        <button id="sound" class="icon" type="button" aria-label="静音" title="静音" aria-pressed="false"><span aria-hidden="true">♪</span></button>
+        <button id="pause" class="icon" type="button" aria-label="暂停" title="暂停" hidden><span id="pauseSymbol" aria-hidden="true">Ⅱ</span></button>
+        <button id="fullscreen" class="icon" type="button" aria-label="全屏" title="全屏 (F)" aria-pressed="false" hidden><span class="corners" aria-hidden="true"></span></button>
+      </div>
+    </div>
+    <div id="touch" hidden aria-label="触屏控制">
+      <div><button type="button" data-key="left" aria-label="左移">◀</button><button type="button" data-key="right" aria-label="右移">▶</button></div>
+      <button type="button" data-key="jump">跳跃</button>
+    </div>
+  </div>
+</main>
+</body>
+</html>

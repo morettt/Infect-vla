@@ -1,0 +1,186 @@
+{
+  "trials": [
+    {
+      "seed": 2157641518,
+      "repeat": 1,
+      "sampling_seed": "2092275112964994445"
+    },
+    {
+      "seed": 3375975319,
+      "repeat": 1,
+      "sampling_seed": "32170043835030169"
+    },
+    {
+      "seed": 573612921,
+      "repeat": 1,
+      "sampling_seed": "7084179303997993012"
+    },
+    {
+      "seed": 2636342174,
+      "repeat": 1,
+      "sampling_seed": "531966121812344652"
+    },
+    {
+      "seed": 1622437932,
+      "repeat": 1,
+      "sampling_seed": "3846326865007798407"
+    },
+    {
+      "seed": 3284551620,
+      "repeat": 1,
+      "sampling_seed": "2923463611693234137"
+    },
+    {
+      "seed": 3650246416,
+      "repeat": 1,
+      "sampling_seed": "6395242413527071876"
+    },
+    {
+      "seed": 1735443792,
+      "repeat": 1,
+      "sampling_seed": "4279713175868130370"
+    },
+    {
+      "seed": 94912265,
+      "repeat": 1,
+      "sampling_seed": "6224009597685178367"
+    },
+    {
+      "seed": 2157641518,
+      "repeat": 2,
+      "sampling_seed": "5588445940523561098"
+    },
+    {
+      "seed": 3375975319,
+      "repeat": 2,
+      "sampling_seed": "8203245324936551373"
+    },
+    {
+      "seed": 573612921,
+      "repeat": 2,
+      "sampling_seed": "7973155370404749796"
+    },
+    {
+      "seed": 2636342174,
+      "repeat": 2,
+      "sampling_seed": "9216694565897031718"
+    },
+    {
+      "seed": 1622437932,
+      "repeat": 2,
+      "sampling_seed": "419680720549333025"
+    },
+    {
+      "seed": 3284551620,
+      "repeat": 2,
+      "sampling_seed": "4186184953918069384"
+    },
+    {
+      "seed": 3650246416,
+      "repeat": 2,
+      "sampling_seed": "1315300009601296196"
+    },
+    {
+      "seed": 1735443792,
+      "repeat": 2,
+      "sampling_seed": "7482475445726841050"
+    },
+    {
+      "seed": 94912265,
+      "repeat": 2,
+      "sampling_seed": "5490475434517114744"
+    },
+    {
+      "seed": 2157641518,
+      "repeat": 3,
+      "sampling_seed": "6612857208701300344"
+    },
+    {
+      "seed": 3375975319,
+      "repeat": 3,
+      "sampling_seed": "8076614425306259442"
+    },
+    {
+      "seed": 573612921,
+      "repeat": 3,
+      "sampling_seed": "6745417831509508032"
+    },
+    {
+      "seed": 2636342174,
+      "repeat": 3,
+      "sampling_seed": "4143103211207259175"
+    },
+    {
+      "seed": 1622437932,
+      "repeat": 3,
+      "sampling_seed": "3956531513688188038"
+    },
+    {
+      "seed": 3284551620,
+      "repeat": 3,
+      "sampling_seed": "5820937836150583805"
+    },
+    {
+      "seed": 3650246416,
+      "repeat": 3,
+      "sampling_seed": "8647463850719275801"
+    },
+    {
+      "seed": 1735443792,
+      "repeat": 3,
+      "sampling_seed": "8974638579203255687"
+    },
+    {
+      "seed": 94912265,
+      "repeat": 3,
+      "sampling_seed": "4896315099066817145"
+    },
+    {
+      "seed": 2157641518,
+      "repeat": 4,
+      "sampling_seed": "3227414350969673384"
+    },
+    {
+      "seed": 3375975319,
+      "repeat": 4,
+      "sampling_seed": "1671574465817572243"
+    },
+    {
+      "seed": 573612921,
+      "repeat": 4,
+      "sampling_seed": "1569079657915148326"
+    },
+    {
+      "seed": 2636342174,
+      "repeat": 4,
+      "sampling_seed": "5072810065702787329"
+    },
+    {
+      "seed": 1622437932,
+      "repeat": 4,
+      "sampling_seed": "793256587606342555"
+    },
+    {
+      "seed": 3284551620,
+      "repeat": 4,
+      "sampling_seed": "566170864925211734"
+    },
+    {
+      "seed": 3650246416,
+      "repeat": 4,
+      "sampling_seed": "8909891904147302291"
+    },
+    {
+      "seed": 1735443792,
+      "repeat": 4,
+      "sampling_seed": "5440968382210463309"
+    },
+    {
+      "seed": 94912265,
+      "repeat": 4,
+      "sampling_seed": "5649714208936595738"
+    }
+  ],
+  "seconds_per_trial": 60,
+  "simulated_delay_ms": 0
+}

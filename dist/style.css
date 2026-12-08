@@ -1,0 +1,143 @@
+﻿:root {
+  color-scheme: dark;
+  color: #f7efdc;
+  background: #101a17;
+  font: 16px "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+  --gold: #ffd170;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; overflow: hidden; }
+#game {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  background: #101a17;
+}
+#game:fullscreen { width: 100%; height: 100%; }
+.stage {
+  position: relative;
+  isolation: isolate;
+  container-type: inline-size;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+canvas { display: block; width: 100%; height: 100%; image-rendering: pixelated; }
+button {
+  font: inherit;
+  font-weight: 750;
+  color: inherit;
+  cursor: pointer;
+  background: #172820ec;
+  border: 1px solid #8da89782;
+  border-radius: 8px;
+}
+button:hover { filter: brightness(1.2); }
+button:focus-visible { outline: 3px solid var(--gold); outline-offset: 3px; }
+.bar {
+  position: absolute;
+  inset: 0 0 auto;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: clamp(5px, 1cqw, 12px);
+  padding: clamp(6px, 1.6cqw, 25px);
+  padding-top: max(env(safe-area-inset-top), clamp(6px, 1.6cqw, 25px));
+  padding-left: max(env(safe-area-inset-left), clamp(6px, 1.6cqw, 25px));
+  padding-right: max(env(safe-area-inset-right), clamp(6px, 1.6cqw, 25px));
+  pointer-events: none;
+}
+.actions { display: flex; gap: clamp(5px, .75cqw, 10px); pointer-events: auto; }
+.icon {
+  display: grid;
+  place-items: center;
+  width: clamp(30px, 4cqw, 52px);
+  aspect-ratio: 1;
+  padding: 0;
+  font-size: clamp(15px, 2.2cqw, 26px);
+  line-height: 1;
+  position: relative;
+}
+#sound[aria-pressed="true"]::after {
+  content: "";
+  position: absolute;
+  width: 48%;
+  height: 2px;
+  background: var(--gold);
+  transform: rotate(-42deg);
+}
+.corners {
+  --corner: linear-gradient(currentColor, currentColor);
+  width: 52%;
+  aspect-ratio: 1;
+  background:
+    var(--corner) left top / 42% 2px, var(--corner) left top / 2px 42%,
+    var(--corner) right top / 42% 2px, var(--corner) right top / 2px 42%,
+    var(--corner) left bottom / 42% 2px, var(--corner) left bottom / 2px 42%,
+    var(--corner) right bottom / 42% 2px, var(--corner) right bottom / 2px 42%;
+  background-repeat: no-repeat;
+}
+#fullscreen[aria-pressed="true"] .corners { transform: scale(.74); color: var(--gold); }
+#hud { display: flex; justify-content: space-between; align-items: center; gap: 5px; flex: 1; }
+#route, .stats {
+  padding: .55em .65em;
+  border-radius: 8px;
+  border: 1px solid #adc2aa65;
+  background: #14231bec;
+  color: var(--gold);
+  font: 700 clamp(12px, 1.7cqw, 22px)/1 monospace;
+  white-space: nowrap;
+}
+.stats { display: flex; align-items: center; gap: .35em; }
+.stats span { color: #f7efdc; }
+.heart { color: #ff8a7f; padding-left: .22em; }
+#panel {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  background: linear-gradient(90deg, #121f19f5, #121f19d9 27%, #14241c09 77%);
+}
+#panel.center { background: #101e19c9; justify-content: center; text-align: center; }
+.menu { margin-left: 8%; }
+.center .menu { margin: 0; }
+h1 {
+  margin: 0 0 .27em;
+  font-size: clamp(26px, 11cqw, 160px);
+  font-weight: 950;
+  line-height: .94;
+  letter-spacing: -.055em;
+  text-shadow: 3px 5px #0d1814;
+}
+.center h1 { font-size: clamp(24px, 7cqw, 96px); }
+#primary {
+  color: #25291a;
+  background: var(--gold);
+  border-color: #ffe4a1;
+  box-shadow: 0 3px #a36d31;
+  font-size: clamp(14px, 2.4cqw, 28px);
+  padding: .5em 1.55em;
+}
+#touch { display: none; }
+@media (any-pointer: coarse) {
+  #touch {
+    position: absolute;
+    inset: auto 0 0;
+    display: flex;
+    justify-content: space-between;
+    padding: 8px max(env(safe-area-inset-right), 8px) max(env(safe-area-inset-bottom), 8px) max(env(safe-area-inset-left), 8px);
+    pointer-events: none;
+  }
+  #touch button {
+    min-width: 52px;
+    min-height: 44px;
+    padding: 5px 10px;
+    touch-action: none;
+    pointer-events: auto;
+    user-select: none;
+  }
+  #touch div { display: flex; gap: 8px; }
+}
