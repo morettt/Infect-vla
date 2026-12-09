@@ -33,6 +33,7 @@ def validate_history(times, histories):
 class Predictor:
     def __init__(self, path, device=None):
         self.device = torch.device(device or ('cuda' if torch.cuda.is_available() else 'cpu'))
+        self.use_bf16 = self.device.type == "cuda" and torch.cuda.is_bf16_supported()
         ckpt = torch.load(path, map_location="cpu", weights_only=True)
         cfg = ckpt["config"]
         if cfg["format"] != policy.FORMAT:
@@ -45,7 +46,7 @@ class Predictor:
                                   ToTensor(), Normalize([.485,.456,.406],[.229,.224,.225])))
 
     def autocast(self):
-        if self.device.type == "cuda" and torch.cuda.is_bf16_supported():
+        if self.use_bf16:
             return torch.autocast("cuda", dtype=torch.bfloat16)
         return nullcontext()
 
@@ -62,6 +63,8 @@ class Predictor:
         validate_history(times,histories)
         with self.autocast():
             features = torch.stack([data.to(self.device) for data in pictures])[None]
+            if not self.use_bf16:
+                features = features.float()
             return policy.generate(self.model, features, times, histories, benchmark_sampler(seed, sequence, self.device))
 
 
