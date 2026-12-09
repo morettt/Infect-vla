@@ -1,1 +1,1 @@
-python "%~dp0model_play_dt600.py" --browser-capture %*
+python "%~dp0play_model_browser.py" %*
