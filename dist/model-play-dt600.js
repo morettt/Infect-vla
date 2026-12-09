@@ -67,6 +67,7 @@
     inflight = true;
     try {
       const { signal } = state.controller;
+      const started = now();
       const shot = await call("/capture", signal);
       if (current !== state || !ready()) return;
       const gap = shot.at - state.times.at(-1);
@@ -77,6 +78,7 @@
       const history = state.times.slice(1).map((time, index) => masksBetween(state.times[index], time));
       const result = await call("/infer", signal, {
         session: state.id, sequence: state.sequence++, times: state.times, history, jpeg: shot.jpeg,
+        capture_ms: shot.capture_ms,
       });
       if (current !== state || !ready()) return;
       if (result.captured_at_ms !== shot.at || result.step_ms !== 100 || result.steps.length !== 6 ||
@@ -96,7 +98,7 @@
       }
       const first = transitions.findLastIndex(entry => entry.at <= state.times[0]);
       if (first > 0) transitions.splice(0, first);
-      document.title = `苔原快递 · 600 ms 模型 · ${Math.round(delay)} ms`;
+      document.title = `苔原快递 · 600 ms 模型 · 端到端 ${Math.round(received - started)} ms`;
     } catch (error) {
       if (current === state && error.name !== "AbortError") {
         state.id = crypto.randomUUID();

@@ -18,16 +18,51 @@ class Tokenizer:
 class Attention(nn.Module):
     def __init__(self,c):
         super().__init__();self.heads=c['heads'];self.dropout=c['dropout'];self.qkv=nn.Linear(c['width'],3*c['width']);self.out=nn.Linear(c['width'],c['width'])
-    def forward(self,x):
-        b,n,d=x.shape;q,k,v=self.qkv(x).view(b,n,3,self.heads,d//self.heads).permute(2,0,3,1,4).unbind(0)
-        y=F.scaled_dot_product_attention(q,k,v,is_causal=True,dropout_p=self.dropout if self.training else 0.)
-        return self.out(y.transpose(1,2).reshape(b,n,d))
+    def project(self, x):
+        batch, length, width = x.shape
+        return self.qkv(x).view(batch, length, 3, self.heads, width // self.heads).permute(2, 0, 3, 1, 4).unbind(0)
+
+    def attend(self, q, k, v, *, causal):
+        y = F.scaled_dot_product_attention(q, k, v, is_causal=causal,
+                                           dropout_p=self.dropout if self.training else 0.0)
+        return self.out(y.transpose(1, 2).flatten(2))
+
+    def forward(self, x):
+        return self.attend(*self.project(x), causal=True)
+
+    def prefill(self, x, extra_tokens):
+        q, k, v = self.project(x)
+        length = x.shape[1]
+        shape = (*k.shape[:-2], length + extra_tokens, k.shape[-1])
+        keys, values = k.new_empty(shape), v.new_empty(shape)
+        keys[..., :length, :] = k
+        values[..., :length, :] = v
+        return self.attend(q, k, v, causal=True), (keys, values)
+
+    def decode(self, x, cache, position):
+        q, k, v = self.project(x)
+        keys, values = cache
+        keys[..., position:position + 1, :] = k
+        values[..., position:position + 1, :] = v
+        # The single query is the newest token and can see the full occupied cache.
+        return self.attend(q, keys[..., :position + 1, :], values[..., :position + 1, :], causal=False)
 
 class Block(nn.Module):
     def __init__(self,c):
         super().__init__();self.n1=nn.LayerNorm(c['width']);self.n2=nn.LayerNorm(c['width']);self.attention=Attention(c);self.drop=nn.Dropout(c['dropout']);self.mlp=nn.Sequential(nn.Linear(c['width'],c['ff']),nn.GELU(),nn.Linear(c['ff'],c['width']),nn.Dropout(c['dropout']))
-    def forward(self,x):
-        x=x+self.drop(self.attention(self.n1(x)));return x+self.mlp(self.n2(x))
+    def residual(self, x, attention):
+        x = x + self.drop(attention)
+        return x + self.mlp(self.n2(x))
+
+    def forward(self, x):
+        return self.residual(x, self.attention(self.n1(x)))
+
+    def prefill(self, x, extra_tokens):
+        attention, cache = self.attention.prefill(self.n1(x), extra_tokens)
+        return self.residual(x, attention), cache
+
+    def decode(self, x, cache, position):
+        return self.residual(x, self.attention.decode(self.n1(x), cache, position))
 
 class ClickTransformer(nn.Module):
     def __init__(self,vocab,config=None):
