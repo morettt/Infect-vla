@@ -1,6 +1,8 @@
 __pycache__/
 .venv/
 models/
+model/*
+!model/.gitkeep
 benchmark-results/
 *.pt
 *.pth

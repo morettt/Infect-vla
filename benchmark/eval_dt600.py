@@ -22,6 +22,7 @@ sys.path.insert(0, str(BENCH.parent))
 
 import torch
 from browser import BrowserPage
+from model_files import resolve_checkpoint
 from predictor import Predictor, history_steps
 
 
@@ -268,17 +269,18 @@ def evaluate(output, checkpoint, case, plan, workers):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("checkpoint", type=Path)
+    parser.add_argument("checkpoint", nargs="?", type=Path)
     parser.add_argument("--cases", nargs="+", choices=tuple(dict.fromkeys((*CASES, *JITTER_CASES))), default=CASES)
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--output", type=Path, default=BENCH.parent / "benchmark-results")
     args = parser.parse_args()
     if args.workers < 1:
         parser.error("--workers must be positive")
-    if not args.checkpoint.is_file():
-        parser.error(f"Put your 600 ms EMA checkpoint at {args.checkpoint}")
+    try:
+        checkpoint = resolve_checkpoint(args.checkpoint)
+    except ValueError as error:
+        parser.error(str(error))
     torch.set_num_threads(4)
-    checkpoint = args.checkpoint.resolve()
     args.output.mkdir(parents=True, exist_ok=True)
     meta = {"checkpoint_sha256": hashlib.sha256(checkpoint.read_bytes()).hexdigest(),
             "viewport": [640, 400, 1], "temperature": .55, "action_slicing": "floor"}

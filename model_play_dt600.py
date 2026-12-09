@@ -16,6 +16,7 @@ from PIL import Image
 import torch
 
 from fast_capture import FastScreenCapture
+from model_files import resolve_checkpoint
 from predictor import Predictor, validate_history
 
 
@@ -124,13 +125,15 @@ def serve(checkpoint, device):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("checkpoint", nargs="?", type=Path, default=ROOT / "models" / "ema_6.pt")
+    parser.add_argument("checkpoint", nargs="?", type=Path)
     parser.add_argument("--device", choices=("cpu", "cuda"))
     args = parser.parse_args()
-    if not args.checkpoint.is_file():
-        parser.error(f"Put your 600 ms EMA checkpoint at {args.checkpoint}")
     try:
-        serve(args.checkpoint, args.device)
+        checkpoint = resolve_checkpoint(args.checkpoint)
+    except ValueError as error:
+        parser.error(str(error))
+    try:
+        serve(checkpoint, args.device)
     except KeyboardInterrupt:
         pass
 
