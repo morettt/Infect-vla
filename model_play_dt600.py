@@ -127,11 +127,12 @@ def serve(checkpoint, device):
                         encoded_at = perf_counter()
                         masks = predictor.predict(list(frames.values()), times, history, session.int, sequence)
                         predicted_at = perf_counter()
+                        prediction_delay_ms = max(0, time_ns() / 1_000_000 - times[-1])
                         displayed = " → ".join(
                             "+".join(name for i, name in enumerate(ACTION_NAMES) if mask & (1 << i)) or "等待"
                             for mask in masks
                         )
-                        print(f"模型按键  {displayed}  |  {len(times)} 图  "
+                        print(f"模型按键  {displayed}  |  延迟 {prediction_delay_ms:.0f} ms  |  {len(times)} 图  "
                               f"截图 {float(payload.get('capture_ms', 0)):.0f} ms  "
                               f"视觉 {(encoded_at - started) * 1000:.0f} ms  "
                               f"动作 {(predicted_at - encoded_at) * 1000:.0f} ms", flush=True)
