@@ -6,30 +6,27 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
 import json
 from pathlib import Path
+import sys
 from threading import Lock
 from time import time_ns
+import traceback
 from uuid import UUID
 import webbrowser
 
-from mss import MSS
-from PIL import Image
-import torch
-
-from fast_capture import FastScreenCapture
 from model_files import resolve_checkpoint
-from predictor import Predictor, validate_history
 
 
 ROOT = Path(__file__).resolve().parent
 DIST = ROOT / "dist"
-HOST, PORT = "127.0.0.1", 37634
-ORIGIN = f"http://{HOST}:{PORT}"
+HOST = "127.0.0.1"
 ASSETS = {"/": ("index.html", "text/html"), "/style.css": ("style.css", "text/css"),
           "/game.js": ("game.js", "text/javascript"), "/recording.js": ("recording.js", "text/javascript"),
           "/model-play-dt600.js": ("model-play-dt600.js", "text/javascript")}
 
 
 def encode_screen(image):
+    from PIL import Image
+
     image.thumbnail((640, 640), Image.Resampling.LANCZOS)
     with BytesIO() as buf:
         image.convert("RGB").save(buf, format="JPEG", quality=80, optimize=True)
@@ -37,6 +34,9 @@ def encode_screen(image):
 
 
 def fallback_capture():
+    from mss import MSS
+    from PIL import Image
+
     with MSS() as screen:
         before = time_ns()
         shot = screen.grab(screen.monitors[1])
@@ -46,6 +46,14 @@ def fallback_capture():
 
 
 def serve(checkpoint, device):
+    import mss
+    import torch
+
+    from fast_capture import FastScreenCapture
+    from predictor import Predictor, validate_history
+
+    if not callable(getattr(mss, "MSS", None)):
+        raise ImportError("请升级 mss：python -m pip install -r requirements.txt")
     torch.set_num_threads(4)
     predictor = Predictor(checkpoint, device=device)
     print(f"Loaded epoch {predictor.epoch} on {predictor.device}. F8 toggles the model.", flush=True)
@@ -78,7 +86,7 @@ def serve(checkpoint, device):
             self.reply(200, body, content_type)
 
         def do_POST(self):
-            if self.headers.get("Origin") != ORIGIN or self.path not in ("/capture", "/infer"):
+            if self.headers.get("Origin") != self.server.origin or self.path not in ("/capture", "/infer"):
                 self.respond(403, {"error": "Request must come from the local game"})
                 return
             try:
@@ -116,8 +124,11 @@ def serve(checkpoint, device):
 
     try:
         screen.prepare()
-        with ThreadingHTTPServer((HOST, PORT), GameHandler) as server:
-            webbrowser.open(ORIGIN)
+        with ThreadingHTTPServer((HOST, 0), GameHandler) as server:
+            server.origin = f"http://{HOST}:{server.server_port}"
+            print(f"游戏页面 {server.origin}", flush=True)
+            if not webbrowser.open(server.origin):
+                print("请在浏览器地址栏打开上面的地址。", flush=True)
             server.serve_forever()
     finally:
         screen.close()
@@ -128,15 +139,29 @@ def main():
     parser.add_argument("checkpoint", nargs="?", type=Path)
     parser.add_argument("--device", choices=("cpu", "cuda"))
     args = parser.parse_args()
+    serve(resolve_checkpoint(args.checkpoint), args.device)
+
+
+def report_startup_failure(error):
+    print(f"启动失败：{error}", file=sys.stderr, flush=True)
+    log = ROOT / "play-model-error.log"
     try:
-        checkpoint = resolve_checkpoint(args.checkpoint)
-    except ValueError as error:
-        parser.error(str(error))
-    try:
-        serve(checkpoint, args.device)
-    except KeyboardInterrupt:
-        pass
+        log.write_text(traceback.format_exc(), encoding="utf-8")
+        print(f"详细报错已保存到 {log}", file=sys.stderr, flush=True)
+    except OSError:
+        traceback.print_exc()
+    if sys.stdin.isatty():
+        try:
+            input("按 Enter 关闭。")
+        except (EOFError, KeyboardInterrupt):
+            pass
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except KeyboardInterrupt:
+        pass
+    except Exception as error:
+        report_startup_failure(error)
+        raise SystemExit(1) from None
