@@ -19,6 +19,7 @@ from model_files import resolve_checkpoint
 ROOT = Path(__file__).resolve().parent
 DIST = ROOT / "dist"
 HOST = "127.0.0.1"
+ACTION_NAMES = ("上", "下", "左", "右")
 ASSETS = {"/": ("index.html", "text/html"), "/style.css": ("style.css", "text/css"),
           "/game.js": ("game.js", "text/javascript"), "/recording.js": ("recording.js", "text/javascript"),
           "/model-play-dt600.js": ("model-play-dt600.js", "text/javascript")}
@@ -33,11 +34,10 @@ def encode_screen(image):
         return buf.getvalue()
 
 
-def fallback_capture():
-    from mss import MSS
+def fallback_capture(screen_factory):
     from PIL import Image
 
-    with MSS() as screen:
+    with screen_factory() as screen:
         before = time_ns()
         shot = screen.grab(screen.monitors[1])
         stamp = round((before + time_ns()) / 2_000_000)
@@ -45,19 +45,28 @@ def fallback_capture():
     return stamp, encode_screen(image)
 
 
+def screen_factory_for(module):
+    for name in ("MSS", "mss"):
+        factory = getattr(module, name, None)
+        if callable(factory):
+            return factory
+    raise ImportError("当前 Python 未找到可用的 mss 截图函数，请检查 mss 是否安装正确。")
+
+
 def serve(checkpoint, device):
+    print("正在加载 PyTorch 和截图库……", flush=True)
     import mss
     import torch
 
     from fast_capture import FastScreenCapture
     from predictor import Predictor, validate_history
 
-    if not callable(getattr(mss, "MSS", None)):
-        raise ImportError("请升级 mss：python -m pip install -r requirements.txt")
+    screen_factory = screen_factory_for(mss)
     torch.set_num_threads(4)
+    print(f"正在加载 {checkpoint.name} 和视觉编码器……", flush=True)
     predictor = Predictor(checkpoint, device=device)
-    print(f"Loaded epoch {predictor.epoch} on {predictor.device}. F8 toggles the model.", flush=True)
-    screen = FastScreenCapture(encode_screen, fallback_capture)
+    print(f"已加载第 {predictor.epoch} 轮权重（{predictor.device}）。F8 开关模型。", flush=True)
+    screen = FastScreenCapture(encode_screen, lambda: fallback_capture(screen_factory))
     sessions, lock = OrderedDict(), Lock()
 
     class GameHandler(BaseHTTPRequestHandler):
@@ -103,11 +112,18 @@ def serve(checkpoint, device):
                         sequence = int(payload["sequence"])
                         times, history = payload["times"], payload["history"]
                         validate_history(times, history)
+                        if sequence == 0:
+                            print("收到首张截图，正在推理……", flush=True)
                         state = sessions.get(session, {}) if sequence else {}
                         frames = {stamp: state[stamp] for stamp in times[:-1]}
                         jpeg = base64.b64decode(payload["jpeg"], validate=True)
                         frames[times[-1]] = predictor.encode(jpeg).cpu()
                         masks = predictor.predict(list(frames.values()), times, history, session.int, sequence)
+                        displayed = " → ".join(
+                            "+".join(name for i, name in enumerate(ACTION_NAMES) if mask & (1 << i)) or "等待"
+                            for mask in masks
+                        )
+                        print(f"模型按键  {displayed}", flush=True)
                         sessions[session] = frames
                         sessions.move_to_end(session)
                         if len(sessions) > 32:
@@ -139,6 +155,7 @@ def main():
     parser.add_argument("checkpoint", nargs="?", type=Path)
     parser.add_argument("--device", choices=("cpu", "cuda"))
     args = parser.parse_args()
+    print("正在查找本地模型权重……", flush=True)
     serve(resolve_checkpoint(args.checkpoint), args.device)
 
 
