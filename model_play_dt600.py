@@ -1,4 +1,4 @@
-"""Play Mossbound with a local 600 ms checkpoint, using desktop screenshots."""
+"""Play Mossbound with a local 600 ms checkpoint and live game images."""
 import argparse
 import base64
 from collections import OrderedDict
@@ -53,21 +53,25 @@ def screen_factory_for(module):
     raise ImportError("当前 Python 未找到可用的 mss 截图函数，请检查 mss 是否安装正确。")
 
 
-def serve(checkpoint, device):
-    print("正在加载 PyTorch 和截图库……", flush=True)
-    import mss
+def serve(checkpoint, device, *, browser_capture=False, map_seed=None):
+    print("正在加载 PyTorch……", flush=True)
     import torch
 
-    from fast_capture import FastScreenCapture
     from predictor import Predictor, validate_history
 
-    screen_factory = screen_factory_for(mss)
     torch.set_num_threads(4)
     print(f"正在加载 {checkpoint.name} 和视觉编码器……", flush=True)
     predictor = Predictor(checkpoint, device=device)
     precision = {torch.float16: "FP16", torch.bfloat16: "BF16", torch.float32: "FP32"}[predictor.dtype]
-    print(f"已加载第 {predictor.epoch} 轮权重（{predictor.device} / {precision}）。F8 开关模型。", flush=True)
-    screen = FastScreenCapture(encode_screen, lambda: fallback_capture(screen_factory))
+    source = "浏览器游戏画面" if browser_capture else "Windows 屏幕截图"
+    print(f"已加载第 {predictor.epoch} 轮权重（{predictor.device} / {precision}），使用{source}。F8 开关模型。", flush=True)
+    screen = None
+    if not browser_capture:
+        import mss
+        from fast_capture import FastScreenCapture
+
+        screen_factory = screen_factory_for(mss)
+        screen = FastScreenCapture(encode_screen, lambda: fallback_capture(screen_factory))
     sessions, lock = OrderedDict(), Lock()
 
     class GameHandler(BaseHTTPRequestHandler):
@@ -92,7 +96,13 @@ def serve(checkpoint, device):
             name, content_type = ASSETS[self.path]
             body = (DIST / name).read_bytes()
             if self.path == "/":
-                body = body.replace(b"</head>", b'<script defer src="model-play-dt600.js"></script>\n</head>', 1)
+                capture_mode = "browser" if browser_capture else "desktop"
+                seed = "" if map_seed is None else str(map_seed)
+                extra = ('<style>#game .stage {width:min(100vw,160dvh);height:auto;aspect-ratio:8/5}'
+                         '#game canvas{position:absolute;inset:0}</style>') if browser_capture else ""
+                extra += (f'<script defer src="model-play-dt600.js" data-capture="{capture_mode}"'
+                          f' data-map-seed="{seed}"></script>')
+                body = body.replace(b"</head>", extra.encode() + b"\n</head>", 1)
             self.reply(200, body, content_type)
 
         def do_POST(self):
@@ -102,6 +112,9 @@ def serve(checkpoint, device):
             try:
                 with lock:
                     if self.path == "/capture":
+                        if screen is None:
+                            self.respond(404, {"error": "Browser capture does not use desktop screenshots"})
+                            return
                         started = perf_counter()
                         stamp, jpeg = screen()
                         result = {"at": stamp, "jpeg": base64.b64encode(jpeg).decode("ascii"),
@@ -151,7 +164,8 @@ def serve(checkpoint, device):
             pass
 
     try:
-        screen.prepare()
+        if screen is not None:
+            screen.prepare()
         with ThreadingHTTPServer((HOST, 0), GameHandler) as server:
             server.origin = f"http://{HOST}:{server.server_port}"
             print(f"游戏页面 {server.origin}", flush=True)
@@ -159,16 +173,27 @@ def serve(checkpoint, device):
                 print("请在浏览器地址栏打开上面的地址。", flush=True)
             server.serve_forever()
     finally:
-        screen.close()
+        if screen is not None:
+            screen.close()
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("checkpoint", nargs="?", type=Path)
     parser.add_argument("--device", choices=("cpu", "cuda"))
+    parser.add_argument("--browser-capture", action="store_true", help="Capture the in-browser game canvas and HUD.")
+    parser.add_argument("--benchmark-map", type=int, metavar="N", help="Play distinct benchmark map N, starting at 1.")
     args = parser.parse_args()
+    seed = None
+    if args.benchmark_map is not None:
+        plan = json.loads((ROOT / "benchmark" / "plan.json").read_bytes())
+        seeds = list(dict.fromkeys(trial["seed"] for trial in plan["trials"]))
+        if not 1 <= args.benchmark_map <= len(seeds):
+            parser.error(f"Choose --benchmark-map between 1 and {len(seeds)}.")
+        seed = seeds[args.benchmark_map - 1]
+        print(f"实玩 benchmark 地图 {args.benchmark_map}，seed {seed}", flush=True)
     print("正在查找本地模型权重……", flush=True)
-    serve(resolve_checkpoint(args.checkpoint), args.device)
+    serve(resolve_checkpoint(args.checkpoint), args.device, browser_capture=args.browser_capture, map_seed=seed)
 
 
 def report_startup_failure(error):
