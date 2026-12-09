@@ -67,7 +67,6 @@
     inflight = true;
     try {
       const { signal } = state.controller;
-      const started = now();
       const shot = await call("/capture", signal);
       if (current !== state || !ready()) return;
       const gap = shot.at - state.times.at(-1);
@@ -98,7 +97,7 @@
       }
       const first = transitions.findLastIndex(entry => entry.at <= state.times[0]);
       if (first > 0) transitions.splice(0, first);
-      document.title = `苔原快递 · 600 ms 模型 · 端到端 ${Math.round(received - started)} ms`;
+      document.title = `苔原快递 · 600 ms 模型 · ${Math.round(delay)} ms`;
     } catch (error) {
       if (current === state && error.name !== "AbortError") {
         state.id = crypto.randomUUID();
