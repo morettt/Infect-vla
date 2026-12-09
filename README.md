@@ -6,11 +6,11 @@
 
 1. 安装 64 位 Python。从 PyTorch 官网安装与你显卡匹配的 `torch` 和 `torchvision`，然后在仓库目录执行 `python -m pip install -r requirements.txt`。单显示器可额外安装 `dxcam` 来启用 DXGI 快速截图。
 2. 把兼容的 **Δt + 600 ms EMA 权重**放进仓库根目录的 `model/`，例如 `model/ema_7.pt`。目录里只有一个策略权重时会自动加载。保留多个版本时，把想用的权重命名为 `model.pt`，或把该文件拖到 `Play-Model.bat` 上。
-3. 双击 `Play-Model.bat`。保持游戏窗口在主屏前台，建议最大化，按 **F8** 开关模型。自动选择 CUDA 或 CPU。也可以直接打开 `dist/index.html` 手玩。
+3. 双击 `Play-Model.bat` 截取 Windows 主屏幕，或双击 `Play-Model-Browser.bat` 从浏览器取实时游戏画面。保持游戏窗口在前台，按 **F8** 开关模型。两版都在本机自动选择 CUDA 或 CPU。也可以直接打开 `dist/index.html` 手玩。
 
 冻结的图像编码器可放在 `model/vit_b_16-c867db91.pth`。如果未放入，Torchvision 会使用本机缓存或在首次运行时下载。两个文件都在时，试玩可以离线运行。Git 会忽略本地权重。
 
-试玩把主屏截图按比例缩到最长边 640 像素，再由模型统一转成 448×448。2K 和 3.2K 都会自动转换。Windows 显示缩放、浏览器缩放、宽高比和窗口占比会影响画面布局，建议保持浏览器 100% 缩放及相同窗口布局。
+Windows 截屏版把主屏截图按比例缩到最长边 640 像素。浏览器版直接取 640×400 的游戏画面。送入模型前都会转成 448×448。试玩默认随机地图，可以用 `Play-Model-Browser.bat --benchmark-map 1` 指定评测清单中的第一张地图，按真实速度实玩。
 
 ## 36 局评测
 

@@ -1,6 +1,12 @@
 (() => {
   const codes = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"];
   const now = () => performance.timeOrigin + performance.now();
+  const { capture: captureMode, mapSeed } = document.currentScript.dataset;
+  const snapshot = captureMode === "browser" ? document.createElement("canvas") : null;
+  if (snapshot) {
+    snapshot.width = 640;
+    snapshot.height = 400;
+  }
   const slots = ms => Math.floor(ms / 100 + 0.5);
   let enabled = true, inflight = false, current = null, held = 0;
   let transitions = [], actions = [], actuator = null, nextCapture = null;
@@ -49,6 +55,41 @@
     });
   }
 
+  function captureGame() {
+    const started = now();
+    draw();
+    const at = now();
+    const photo = snapshot.getContext("2d");
+    photo.imageSmoothingEnabled = false;
+    photo.drawImage(ui.world, 0, 0, snapshot.width, snapshot.height);
+    const bounds = ui.world.getBoundingClientRect();
+    const scale = snapshot.width / bounds.width;
+    for (const element of document.querySelectorAll("#route, .stats, .stats > *, .actions > button")) {
+      const box = element.getBoundingClientRect();
+      if (!box.width || !box.height) continue;
+      const style = getComputedStyle(element);
+      const x = (box.left - bounds.left) * scale, y = (box.top - bounds.top) * scale;
+      const w = box.width * scale, h = box.height * scale;
+      photo.beginPath();
+      photo.roundRect(x, y, w, h, (parseFloat(style.borderRadius) || 0) * scale);
+      photo.fillStyle = style.backgroundColor;
+      photo.fill();
+      if (parseFloat(style.borderTopWidth)) {
+        photo.strokeStyle = style.borderTopColor;
+        photo.lineWidth = parseFloat(style.borderTopWidth) * scale;
+        photo.stroke();
+      }
+      if (element.matches(".stats")) continue;
+      photo.font = `${style.fontWeight} ${parseFloat(style.fontSize) * scale}px ${style.fontFamily}`;
+      photo.textBaseline = "middle";
+      photo.textAlign = "center";
+      photo.fillStyle = style.color;
+      photo.fillText(element.id === "fullscreen" ? "⛶" : element.textContent.trim(), x + w / 2, y + h / 2);
+    }
+    const jpeg = snapshot.toDataURL("image/jpeg", .8).split(",")[1];
+    return { at, jpeg, capture_ms: now() - started };
+  }
+
   async function call(path, signal, payload) {
     const response = await fetch(path, {
       method: "POST", signal, headers: payload ? { "Content-Type": "application/json" } : {},
@@ -67,7 +108,7 @@
     inflight = true;
     try {
       const { signal } = state.controller;
-      const shot = await call("/capture", signal);
+      const shot = snapshot ? captureGame() : await call("/capture", signal);
       if (current !== state || !ready()) return;
       const gap = shot.at - state.times.at(-1);
       if (state.times.length && !(gap > 0 && slots(gap) >= 1 && slots(gap) <= 6)) {
@@ -128,7 +169,10 @@
   document.addEventListener("visibilitychange", () => { if (document.hidden) stop(); });
 
   function frame() {
-    if (enabled && mode === "title" && document.hasFocus()) start();
+    if (enabled && mode === "title" && document.hasFocus()) {
+      if (mapSeed) start(Number(mapSeed), 8);
+      else start();
+    }
     if (ready() && !current) {
       keys.clear();
       current = { controller: new AbortController(), id: crypto.randomUUID(), sequence: 0, times: [], due: now() };
