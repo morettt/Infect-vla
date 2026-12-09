@@ -2,6 +2,9 @@
   const codes = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"];
   const now = () => performance.timeOrigin + performance.now();
   const { capture: captureMode, mapSeed } = document.currentScript.dataset;
+  const planElement = document.getElementById("live-benchmark-plan");
+  const livePlan = planElement ? JSON.parse(planElement.textContent) : null;
+  const liveRunID = livePlan ? crypto.randomUUID() : null;
   const snapshot = captureMode === "browser" ? document.createElement("canvas") : null;
   if (snapshot) {
     snapshot.width = 640;
@@ -10,7 +13,9 @@
   const slots = ms => Math.floor(ms / 100 + 0.5);
   let enabled = true, inflight = false, current = null, held = 0;
   let transitions = [], actions = [], actuator = null, nextCapture = null;
-  enableModelTest();
+  let liveTrial = null;
+  const liveRows = [];
+  if (!livePlan) enableModelTest();
   document.getElementById("primary").textContent = "开始延迟补偿试玩";
 
   function apply(mask) {
@@ -138,7 +143,8 @@
       }
       const first = transitions.findLastIndex(entry => entry.at <= state.times[0]);
       if (first > 0) transitions.splice(0, first);
-      document.title = `苔原快递 · 600 ms 模型 · ${Math.round(delay)} ms`;
+      const title = liveTrial ? `真机第 ${liveRows.length + 1}/${livePlan.trials.length} 局` : "600 ms 模型";
+      document.title = `苔原快递 · ${title} · ${Math.round(delay)} ms`;
     } catch (error) {
       if (current === state && error.name !== "AbortError") {
         state.id = crypto.randomUUID();
@@ -168,14 +174,106 @@
   window.addEventListener("pagehide", stop);
   document.addEventListener("visibilitychange", () => { if (document.hidden) stop(); });
 
+  function saveStageStart() {
+    liveTrial.start = liveTrial.furthest = player.x;
+    liveTrial.end = level.end;
+  }
+
+  function observeProgress() {
+    liveTrial.furthest = Math.max(liveTrial.furthest, player.x);
+  }
+
+  function startLiveTrial() {
+    const entry = livePlan.trials[liveRows.length];
+    const id = BigInt(entry.sampling_seed).toString(16).padStart(32, "0");
+    const session = [id.slice(0, 8), id.slice(8, 12), id.slice(12, 16), id.slice(16, 20), id.slice(20)].join("-");
+    liveTrial = { seed: entry.seed, session, cleared: 0, ticks: 0, lastHit: null, finished: false };
+    document.title = `苔原快递 · 真机第 ${liveRows.length + 1}/${livePlan.trials.length} 局`;
+    time = 0;
+    lag = 0;
+    start(entry.seed, 8);
+    saveStageStart();
+  }
+
+  function showLiveSummary(summary) {
+    const title = `真机平均 ${summary.mean_score.toFixed(2)} 分`;
+    show("benchmark-complete", title, "完成", () => {});
+    ui.primary.hidden = true;
+    const scores = document.createElement("p");
+    scores.style.whiteSpace = "pre-line";
+    scores.textContent = liveRows.map(row => `第 ${row.number} 局　${row.score.toFixed(2)} 分　${row.label}`)
+      .concat(`过 ${summary.stages_cleared} 小关　全通 ${summary.full_clears} 局`,
+              `掉坑 ${summary.pit_deaths}　撞死 ${summary.collision_deaths}　超时 ${summary.timeouts}`)
+      .join("\n");
+    ui.primary.before(scores);
+    document.title = title;
+  }
+
+  async function endLiveTrial(outcome) {
+    const trial = liveTrial;
+    trial.finished = true;
+    const part = Math.min(1, Math.max(0, (trial.furthest - trial.start) / (trial.end - trial.start)));
+    const labels = {cleared: "三关全通", pit: "掉坑", collision: "撞死", time: "超时"};
+    const row = {
+      number: liveRows.length + 1, seed: trial.seed, outcome, label: labels[outcome],
+      score: outcome === "cleared" ? 100 : 100 * (trial.cleared + part) / routes.length,
+      cleared: trial.cleared, game_seconds: trial.ticks * STEP,
+    };
+    stop();
+    if (mode === "playing") pause();
+    try {
+      const summary = await call("/live-result", undefined, {...row, run_id: liveRunID});
+      liveRows.push(row);
+      liveTrial = null;
+      if (liveRows.length === livePlan.trials.length) showLiveSummary(summary);
+    } catch (error) {
+      show("benchmark-error", "保存分数失败，请看 CMD", "关闭", () => {});
+      console.error(error);
+    }
+  }
+
+  if (livePlan) {
+    const gameFinish = finish;
+    const gameHurt = hurt;
+    const gameTick = tick;
+    finish = function () {
+      observeProgress();
+      liveTrial.cleared++;
+      if (liveTrial.cleared === routes.length) void endLiveTrial("cleared");
+      else {
+        gameFinish();
+        saveStageStart();
+      }
+    };
+    hurt = function (fall) {
+      observeProgress();
+      liveTrial.lastHit = fall ? "pit" : "collision";
+      return gameHurt(fall);
+    };
+    tick = function (dt) {
+      if (!liveTrial || liveTrial.finished) return;
+      liveTrial.ticks++;
+      gameTick(dt);
+      if (liveTrial.finished) return;
+      observeProgress();
+      if (mode === "lost") void endLiveTrial(liveTrial.lastHit);
+      else if (liveTrial.ticks >= Math.round(livePlan.seconds_per_trial / STEP)) void endLiveTrial("time");
+    };
+  }
+
   function frame() {
-    if (enabled && mode === "title" && document.hasFocus()) {
-      if (mapSeed) start(Number(mapSeed), 8);
-      else start();
+    if (enabled && document.hasFocus()) {
+      if (livePlan) {
+        if (!liveTrial && !inflight && liveRows.length < livePlan.trials.length) startLiveTrial();
+      } else if (mode === "title") {
+        if (mapSeed) start(Number(mapSeed), 8);
+        else start();
+      }
     }
     if (ready() && !current) {
       keys.clear();
-      current = { controller: new AbortController(), id: crypto.randomUUID(), sequence: 0, times: [], due: now() };
+      current = { controller: new AbortController(), id: liveTrial?.session ?? crypto.randomUUID(),
+        sequence: 0, times: [], due: now() };
       transitions = [{ at: now(), mask: 0 }];
       void capture(current);
     } else if (!ready() && current) stop();

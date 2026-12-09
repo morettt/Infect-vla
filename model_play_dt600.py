@@ -53,7 +53,7 @@ def screen_factory_for(module):
     raise ImportError("当前 Python 未找到可用的 mss 截图函数，请检查 mss 是否安装正确。")
 
 
-def serve(checkpoint, device, *, browser_capture=False, map_seed=None):
+def serve(checkpoint, device, *, browser_capture=False, map_seed=None, live_plan=None):
     print("正在加载 PyTorch……", flush=True)
     import torch
 
@@ -73,6 +73,10 @@ def serve(checkpoint, device, *, browser_capture=False, map_seed=None):
         screen_factory = screen_factory_for(mss)
         screen = FastScreenCapture(encode_screen, lambda: fallback_capture(screen_factory))
     sessions, lock = OrderedDict(), Lock()
+    live_runs, result_lock = {}, Lock()
+    if live_plan is not None:
+        result_dir = ROOT / "benchmark-results"
+        result_dir.mkdir(exist_ok=True)
 
     class GameHandler(BaseHTTPRequestHandler):
         def reply(self, status, body, content_type):
@@ -100,16 +104,21 @@ def serve(checkpoint, device, *, browser_capture=False, map_seed=None):
                 seed = "" if map_seed is None else str(map_seed)
                 extra = ('<style>#game .stage {width:min(100vw,160dvh);height:auto;aspect-ratio:8/5}'
                          '#game canvas{position:absolute;inset:0}</style>') if browser_capture else ""
+                if live_plan is not None:
+                    extra += '<script type="application/json" id="live-benchmark-plan">' + json.dumps(live_plan) + '</script>'
                 extra += (f'<script defer src="model-play-dt600.js" data-capture="{capture_mode}"'
                           f' data-map-seed="{seed}"></script>')
                 body = body.replace(b"</head>", extra.encode() + b"\n</head>", 1)
             self.reply(200, body, content_type)
 
         def do_POST(self):
-            if self.headers.get("Origin") != self.server.origin or self.path not in ("/capture", "/infer"):
+            if self.headers.get("Origin") != self.server.origin or self.path not in ("/capture", "/infer", "/live-result"):
                 self.respond(403, {"error": "Request must come from the local game"})
                 return
             try:
+                if self.path == "/live-result":
+                    self.record_live_result()
+                    return
                 with lock:
                     if self.path == "/capture":
                         if screen is None:
@@ -160,6 +169,47 @@ def serve(checkpoint, device, *, browser_capture=False, map_seed=None):
                 print(f"Local inference failed: {error}", flush=True)
                 self.respond(400, {"error": str(error)})
 
+        def record_live_result(self):
+            if live_plan is None:
+                self.respond(404, {"error": "Live benchmark is not active"})
+                return
+            size = int(self.headers.get("Content-Length", 0))
+            if not 0 < size <= 4_096:
+                raise ValueError("Invalid live benchmark result")
+            row = json.loads(self.rfile.read(size))
+            run_id = UUID(row.pop("run_id"))
+            number = row["number"]
+            if (type(number) is not int or not 1 <= number <= len(live_plan["trials"])
+                    or row["seed"] != live_plan["trials"][number - 1]["seed"]
+                    or not 0 <= row["score"] <= 100 or not 0 <= row["cleared"] <= 3
+                    or row["outcome"] not in {"cleared", "pit", "collision", "time"}):
+                raise ValueError("Result does not match the live benchmark plan")
+            with result_lock:
+                live_file, live_rows = live_runs.setdefault(run_id, (result_dir / f"live-6-{time_ns()}.json", []))
+                if number > len(live_rows) + 1:
+                    raise ValueError("Live benchmark trials must finish in order")
+                if number > len(live_rows):
+                    live_rows.append(row)
+                    print(f"真机第 {number}/{len(live_plan['trials'])} 局  {row['score']:.2f} 分"
+                          f"  过 {row['cleared']} 小关  {row['label']}", flush=True)
+                summary = {
+                    "played": len(live_rows), "mean_score": sum(r["score"] for r in live_rows) / len(live_rows),
+                    "stages_cleared": sum(r["cleared"] for r in live_rows),
+                    "full_clears": sum(r["outcome"] == "cleared" for r in live_rows),
+                    "pit_deaths": sum(r["outcome"] == "pit" for r in live_rows),
+                    "collision_deaths": sum(r["outcome"] == "collision" for r in live_rows),
+                    "timeouts": sum(r["outcome"] == "time" for r in live_rows),
+                }
+                temporary = live_file.with_suffix(".tmp")
+                temporary.write_text(json.dumps({"epoch": predictor.epoch, "mode": "live_browser",
+                                                 "summary": summary, "trials": live_rows}, ensure_ascii=False, indent=2),
+                                     encoding="utf-8")
+                temporary.replace(live_file)
+                if number == len(live_plan["trials"]):
+                    print(f"真机实跑结束，{summary['played']} 局平均 {summary['mean_score']:.2f} 分。"
+                          f"结果保存在 {live_file}", flush=True)
+            self.respond(200, summary)
+
         def log_message(self, *_):
             pass
 
@@ -177,7 +227,7 @@ def serve(checkpoint, device, *, browser_capture=False, map_seed=None):
             screen.close()
 
 
-def main(*, browser_capture=False, benchmark_map=None):
+def main(*, browser_capture=False, benchmark_map=None, live_benchmark=False):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("checkpoint", nargs="?", type=Path)
     parser.add_argument("--device", choices=("cpu", "cuda"))
@@ -187,7 +237,16 @@ def main(*, browser_capture=False, benchmark_map=None):
                         help="Play distinct benchmark map N, starting at 1.")
     args = parser.parse_args()
     seed = None
-    if args.benchmark_map is not None:
+    live_plan = None
+    if live_benchmark:
+        plan = json.loads((ROOT / "benchmark" / "plan.json").read_bytes())
+        trials = plan["trials"][:6]
+        if len(trials) != 6 or len({trial["seed"] for trial in trials}) != 6:
+            raise ValueError("评测清单的前六局必须使用不同的地图")
+        live_plan = {"trials": trials, "seconds_per_trial": plan["seconds_per_trial"]}
+        print("真机评测：前台连续玩 6 张固定地图，每局最多 "
+              f"{plan['seconds_per_trial']} 秒。", flush=True)
+    elif args.benchmark_map is not None:
         plan = json.loads((ROOT / "benchmark" / "plan.json").read_bytes())
         seeds = list(dict.fromkeys(trial["seed"] for trial in plan["trials"]))
         if not 1 <= args.benchmark_map <= len(seeds):
@@ -195,7 +254,8 @@ def main(*, browser_capture=False, benchmark_map=None):
         seed = seeds[args.benchmark_map - 1]
         print(f"实玩 benchmark 地图 {args.benchmark_map}，seed {seed}", flush=True)
     print("正在查找本地模型权重……", flush=True)
-    serve(resolve_checkpoint(args.checkpoint), args.device, browser_capture=args.browser_capture, map_seed=seed)
+    serve(resolve_checkpoint(args.checkpoint), args.device, browser_capture=args.browser_capture,
+          map_seed=seed, live_plan=live_plan)
 
 
 def report_startup_failure(error):
