@@ -103,7 +103,7 @@ def serve(checkpoint, device, *, browser_capture=False, map_seed=None, live_plan
                 capture_mode = "browser" if browser_capture else "desktop"
                 seed = "" if map_seed is None else str(map_seed)
                 extra = ('<style>#game .stage {width:min(100vw,160dvh);height:auto;aspect-ratio:8/5}'
-                         '#game canvas{position:absolute;inset:0}</style>') if browser_capture else ""
+                         '#game canvas{position:absolute;inset:0}</style>') if browser_capture or live_plan else ""
                 if live_plan is not None:
                     extra += '<script type="application/json" id="live-benchmark-plan">' + json.dumps(live_plan) + '</script>'
                 extra += (f'<script defer src="model-play-dt600.js" data-capture="{capture_mode}"'
@@ -201,7 +201,8 @@ def serve(checkpoint, device, *, browser_capture=False, map_seed=None, live_plan
                     "timeouts": sum(r["outcome"] == "time" for r in live_rows),
                 }
                 temporary = live_file.with_suffix(".tmp")
-                temporary.write_text(json.dumps({"epoch": predictor.epoch, "mode": "live_browser",
+                capture_mode = "live_browser" if browser_capture else "live_desktop"
+                temporary.write_text(json.dumps({"epoch": predictor.epoch, "mode": capture_mode,
                                                  "summary": summary, "trials": live_rows}, ensure_ascii=False, indent=2),
                                      encoding="utf-8")
                 temporary.replace(live_file)
