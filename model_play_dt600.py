@@ -177,12 +177,14 @@ def serve(checkpoint, device, *, browser_capture=False, map_seed=None):
             screen.close()
 
 
-def main():
+def main(*, browser_capture=False, benchmark_map=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("checkpoint", nargs="?", type=Path)
     parser.add_argument("--device", choices=("cpu", "cuda"))
-    parser.add_argument("--browser-capture", action="store_true", help="Capture the in-browser game canvas and HUD.")
-    parser.add_argument("--benchmark-map", type=int, metavar="N", help="Play distinct benchmark map N, starting at 1.")
+    parser.add_argument("--browser-capture", action="store_true", default=browser_capture,
+                        help="Capture the in-browser game canvas and HUD.")
+    parser.add_argument("--benchmark-map", type=int, default=benchmark_map, metavar="N",
+                        help="Play distinct benchmark map N, starting at 1.")
     args = parser.parse_args()
     seed = None
     if args.benchmark_map is not None:
@@ -211,11 +213,15 @@ def report_startup_failure(error):
             pass
 
 
-if __name__ == "__main__":
+def launch(**options):
     try:
-        main()
+        main(**options)
     except KeyboardInterrupt:
         pass
     except Exception as error:
         report_startup_failure(error)
         raise SystemExit(1) from None
+
+
+if __name__ == "__main__":
+    launch()
