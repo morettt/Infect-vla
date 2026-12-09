@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 import sys
 from threading import Lock
-from time import time_ns
+from time import perf_counter, time_ns
 import traceback
 from uuid import UUID
 import webbrowser
@@ -65,7 +65,8 @@ def serve(checkpoint, device):
     torch.set_num_threads(4)
     print(f"正在加载 {checkpoint.name} 和视觉编码器……", flush=True)
     predictor = Predictor(checkpoint, device=device)
-    print(f"已加载第 {predictor.epoch} 轮权重（{predictor.device}）。F8 开关模型。", flush=True)
+    precision = {torch.float16: "FP16", torch.bfloat16: "BF16", torch.float32: "FP32"}[predictor.dtype]
+    print(f"已加载第 {predictor.epoch} 轮权重（{predictor.device} / {precision}）。F8 开关模型。", flush=True)
     screen = FastScreenCapture(encode_screen, lambda: fallback_capture(screen_factory))
     sessions, lock = OrderedDict(), Lock()
 
@@ -101,8 +102,10 @@ def serve(checkpoint, device):
             try:
                 with lock:
                     if self.path == "/capture":
+                        started = perf_counter()
                         stamp, jpeg = screen()
-                        result = {"at": stamp, "jpeg": base64.b64encode(jpeg).decode("ascii")}
+                        result = {"at": stamp, "jpeg": base64.b64encode(jpeg).decode("ascii"),
+                                  "capture_ms": (perf_counter() - started) * 1000}
                     else:
                         size = int(self.headers.get("Content-Length", "0"))
                         if not 0 < size <= 3_000_000:
@@ -117,13 +120,21 @@ def serve(checkpoint, device):
                         state = sessions.get(session, {}) if sequence else {}
                         frames = {stamp: state[stamp] for stamp in times[:-1]}
                         jpeg = base64.b64decode(payload["jpeg"], validate=True)
-                        frames[times[-1]] = predictor.encode(jpeg).cpu()
+                        started = perf_counter()
+                        frames[times[-1]] = predictor.encode(jpeg)
+                        if predictor.device.type == "cuda":
+                            torch.cuda.synchronize(predictor.device)
+                        encoded_at = perf_counter()
                         masks = predictor.predict(list(frames.values()), times, history, session.int, sequence)
+                        predicted_at = perf_counter()
                         displayed = " → ".join(
                             "+".join(name for i, name in enumerate(ACTION_NAMES) if mask & (1 << i)) or "等待"
                             for mask in masks
                         )
-                        print(f"模型按键  {displayed}", flush=True)
+                        print(f"模型按键  {displayed}  |  {len(times)} 图  "
+                              f"截图 {float(payload.get('capture_ms', 0)):.0f} ms  "
+                              f"视觉 {(encoded_at - started) * 1000:.0f} ms  "
+                              f"动作 {(predicted_at - encoded_at) * 1000:.0f} ms", flush=True)
                         sessions[session] = frames
                         sessions.move_to_end(session)
                         if len(sessions) > 32:
