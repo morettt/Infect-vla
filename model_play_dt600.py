@@ -217,7 +217,7 @@ def serve(checkpoint, device, *, browser_capture=False, map_seed=None, live_plan
     try:
         if screen is not None:
             screen.prepare()
-        with ThreadingHTTPServer((HOST, 0), GameHandler) as server:
+        with ThreadingHTTPServer((HOST, 6006), GameHandler) as server:
             server.origin = f"http://{HOST}:{server.server_port}"
             print(f"游戏页面 {server.origin}", flush=True)
             if not webbrowser.open(server.origin):
