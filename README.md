@@ -11,4 +11,4 @@ python download_models.py
 Play-Model-Browser.bat
 ```
 
-`download_models.py` 将权重下载到 `model/`，已有文件会跳过。
+`download_models.py` 使用魔搭官方 SDK 将权重下载到 `model/`，已有文件会跳过。

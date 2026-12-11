@@ -3,3 +3,4 @@ Pillow>=10
 mss>=10
 requests>=2
 websocket-client>=1.6
+modelscope>=1.40.3
