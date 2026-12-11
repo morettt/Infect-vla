@@ -1,26 +1,33 @@
 const gameRecorder = (() => {
   const keys = { ArrowUp: "上", ArrowDown: "下", ArrowLeft: "左", ArrowRight: "右" };
   const stepMs = 100;
-  const frameMs = 3 * stepMs;
-  const enabled = location.origin === "http://127.0.0.1:37631";
+  const enabled = location.origin === "http://127.0.0.1:37632";
   const held = new Set();
   const maxFrames = 300;
   const usedSeeds = new Set();
-  let run, segment, nextAt, queued = Promise.resolve(), failed = false;
+  let run, segment, lastSegmentAt = 0, captureControl = Promise.resolve(), failed = false;
+  let framesFlushed = Promise.resolve(), logs = Promise.resolve();
 
   function begin(seed, version) {
     if (!enabled || failed) return;
     usedSeeds.add(seed);
-    run = { id: crypto.randomUUID(), seed, version, startedAt: Date.now(), requested: 0, saved: 0, deathsByStage: new Map() };
+    run = { id: crypto.randomUUID(), seed, version, startedAt: Date.now(), requested: 0, saved: 0,
+      flushes: [], deathsByStage: new Map() };
+  }
+
+  function resume() {
+    if (!run || failed || segment) return;
+    const id = lastSegmentAt = Math.max(Date.now(), lastSegmentAt + 1);
+    segment = { id, recording: run, initial: new Set(), events: [], frame: null,
+      stoppedAt: Infinity, saving: framesFlushed, headers: { "X-Capture-Segment": `${run.id}:${id}` } };
+    startCapture(segment);
   }
 
   function key(code, down, repeat = false) {
     const name = keys[code];
     if (!run || failed || !Object.hasOwn(keys, code)) return;
     if (!segment && down && !repeat) {
-      segment = { id: Date.now(), recording: run, initial: new Set(), events: [], frame: null };
-      nextAt = 0;
-      capture();
+      resume();
     }
     if (!segment || held.has(name) === down) return;
     if (down) held.add(name);
@@ -42,7 +49,7 @@ const gameRecorder = (() => {
     function mark(from, to) {
       for (const [i, step] of steps.entries()) {
         const start = at + i * stepMs;
-        const end = i === 2 ? until : start + stepMs;
+        const end = start + stepMs;
         if (Math.max(start, from) < Math.min(end, to)) {
           for (const key of initial) step.add(key);
         }
@@ -62,7 +69,7 @@ const gameRecorder = (() => {
     mark(cursor, until);
     run.events.splice(0, index);
 
-    return {
+    const label = {
       "时间戳": at,
       "录制段": run.id,
       "关卡种子": run.recording.seed,
@@ -74,6 +81,7 @@ const gameRecorder = (() => {
       "按键分段": steps.map(step => [...step].sort()),
       "按键": events,
     };
+    return label;
   }
 
   async function request(url, headers) {
@@ -89,13 +97,11 @@ const gameRecorder = (() => {
     window.alert("屏幕录制失败。请检查启动窗口，然后重新打开录制版。");
   }
 
-  function saveFrame(run, frame, nextFrame, stopAt) {
-    if (!frame) return;
-    queued = queued.then(async () => {
+  function saveFrame(run, shot, stopAt) {
+    if (!shot) return;
+    run.saving = run.saving.then(async () => {
       if (failed) return;
-      const [shot, next] = await Promise.all([frame, nextFrame]);
-      if (!shot || (nextFrame && !next)) return;
-      const until = Math.min(next?.at ?? stopAt, run.stoppedAt ?? Infinity);
+      const until = Math.min(stopAt, run.stoppedAt);
       if (until <= shot.at) return;
       const label = makeLabel(run, shot.at, until);
       await request("/record-frame", {
@@ -106,22 +112,60 @@ const gameRecorder = (() => {
     }).catch(report);
   }
 
-  function capture(now = performance.now()) {
-    if (!segment || failed || now < nextAt || document.hidden) return;
-    nextAt = !nextAt || now - nextAt >= frameMs ? now + frameMs : nextAt + frameMs;
-    if (run.requested === maxFrames) return true;
-    run.requested++;
-    const frame = request("/capture-screen").then(response => response.json()).catch(report);
-    saveFrame(segment, segment.frame, frame);
-    segment.frame = frame;
+  async function readCapture(current, response) {
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let remainder = "";
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) throw new Error("Screen capture stream ended without a completion marker");
+      const lines = (remainder + decoder.decode(value, { stream: true })).split("\n");
+      remainder = lines.pop();
+      for (const line of lines) {
+        const shot = JSON.parse(line);
+        if (shot.error) throw new Error(shot.error);
+        if (shot.done) return;
+        if (shot.at >= current.stoppedAt) continue;
+        current.recording.requested++;
+        saveFrame(current, current.frame, shot.at);
+        current.frame = shot;
+      }
+    }
+  }
+
+  function startCapture(current) {
+    const opened = captureControl.then(() => {
+      const limit = maxFrames - current.recording.requested;
+      if (failed || limit <= 0 || current.stoppedAt !== Infinity) return;
+      current.started = true;
+      return request("/capture-start", { ...current.headers, "X-Capture-Limit": String(limit) });
+    });
+    captureControl = opened.then(() => {}).catch(report);
+    current.done = opened.then(response => response && readCapture(current, response)).catch(report);
+  }
+
+  function capture() {
+    // The game loop only checks the frame limit. Python schedules and captures each picture.
+    return Boolean(segment && !failed && run.requested >= maxFrames);
   }
 
   function pause() {
     if (!segment) return;
-    segment.stoppedAt = Date.now();
-    saveFrame(segment, segment.frame, null, segment.stoppedAt);
+    const current = segment;
+    current.stoppedAt = Date.now();
     segment = undefined;
     held.clear();
+    const stopped = captureControl.then(async () => {
+      if (current.started) await request("/capture-stop", current.headers);
+      await current.done;
+    });
+    captureControl = stopped.catch(report);
+    framesFlushed = stopped.then(async () => {
+      saveFrame(current, current.frame, current.stoppedAt);
+      await current.saving;
+      if (current.started) await request("/capture-release", current.headers);
+    }).catch(report);
+    current.recording.flushes.push(framesFlushed);
   }
 
   function death(stage) {
@@ -132,7 +176,7 @@ const gameRecorder = (() => {
       event: "death", id: run.id, seed: run.seed, stage, count,
       at: Date.now(), respawned: count === 1,
     };
-    queued = queued.then(() => request("/record-run", {
+    logs = logs.then(() => request("/record-run", {
       "X-Run-Data": encodeURIComponent(JSON.stringify(event)),
     })).catch(report);
     return count >= 2;
@@ -144,7 +188,7 @@ const gameRecorder = (() => {
     const endedAt = Date.now();
     pause();
     run = undefined;
-    queued = queued.then(() => request("/record-run", {
+    logs = logs.then(() => Promise.all(finished.flushes)).then(() => request("/record-run", {
       "X-Run-Data": encodeURIComponent(JSON.stringify({
         id: finished.id, seed: finished.seed, version: finished.version,
         started_at: finished.startedAt, ended_at: endedAt,
@@ -152,6 +196,10 @@ const gameRecorder = (() => {
       })),
     })).catch(report);
   }
+
+  if (enabled) document.addEventListener("visibilitychange", () => {
+    if (document.hidden) pause();
+  });
 
   return {
     begin, key, capture, pause, death, end,

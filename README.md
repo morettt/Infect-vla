@@ -20,3 +20,4 @@ Play-Model-Browser.bat
 - `Play-Benchmark-Map.bat`：用浏览器取图，在前台跑 6 张固定地图，可看模型游玩和分数。
 - `Play-Benchmark-Map-Screen.bat`：用 Windows 显示器截图，在前台跑同样的 6 张地图，可看模型游玩和分数。
 - `Benchmark-36.bat`：在后台跑 36 局固定评测，输出成绩。
+- `Record-Human-Play.bat`：真人试玩录制。装好 Node.js 后双击，进入游戏按方向键开始录制，每 300 ms 截一张 Windows 屏幕图，将截图、三段按键和局日志保存到 `train-data-storage-folder-new/`。
