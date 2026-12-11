@@ -18,7 +18,7 @@ Play-Model-Browser.bat
 将公网 HTTPS 地址转发至服务器端口 6006 后，在服务器运行：
 
 ```bash
-python play_model_browser.py --public-url https://你的公网域名:8443
+python play_model_browser.py
 ```
 
-用自己的浏览器打开同一个公网地址。
+用自己的浏览器打开平台提供的公网 HTTPS 地址。
