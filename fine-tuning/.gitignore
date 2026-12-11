@@ -1,0 +1,6 @@
+__pycache__/
+cache/
+output/
+initial/
+train-data/*
+!train-data/.gitkeep
