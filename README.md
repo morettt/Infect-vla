@@ -6,10 +6,8 @@
 conda create -n infect-vla python=3.11 -y
 conda activate infect-vla
 pip install -r requirements.txt
-```
-
-在同一个窗口启动。首次运行自动从魔塔下载权重到 `model/`：
-
-```bat
+python download_models.py
 Play-Model-Browser.bat
 ```
+
+`download_models.py` 将权重下载到 `model/`，已有文件会跳过。
