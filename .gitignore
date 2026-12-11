@@ -8,3 +8,4 @@ play-model-error.log
 *.pt
 *.pth
 /train-data-storage-folder-new/
+/train-data-storage-folder-3d/
