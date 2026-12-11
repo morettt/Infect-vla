@@ -10,6 +10,7 @@ import sys
 from threading import Lock
 from time import perf_counter, time_ns
 import traceback
+from urllib.parse import urlsplit
 from uuid import UUID
 import webbrowser
 
@@ -53,7 +54,7 @@ def screen_factory_for(module):
     raise ImportError("当前 Python 未找到可用的 mss 截图函数，请检查 mss 是否安装正确。")
 
 
-def serve(checkpoint, device, *, browser_capture=False, map_seed=None, live_plan=None):
+def serve(checkpoint, device, *, browser_capture=False, map_seed=None, live_plan=None, public_origin=None):
     print("正在加载 PyTorch……", flush=True)
     import torch
 
@@ -112,8 +113,8 @@ def serve(checkpoint, device, *, browser_capture=False, map_seed=None, live_plan
             self.reply(200, body, content_type)
 
         def do_POST(self):
-            if self.headers.get("Origin") != self.server.origin or self.path not in ("/capture", "/infer", "/live-result"):
-                self.respond(403, {"error": "Request must come from the local game"})
+            if self.headers.get("Origin") not in self.server.allowed_origins or self.path not in ("/capture", "/infer", "/live-result"):
+                self.respond(403, {"error": "Request must come from the game address configured on the server"})
                 return
             try:
                 if self.path == "/live-result":
@@ -217,10 +218,14 @@ def serve(checkpoint, device, *, browser_capture=False, map_seed=None, live_plan
     try:
         if screen is not None:
             screen.prepare()
-        with ThreadingHTTPServer((HOST, 6006), GameHandler) as server:
+        bind_host = "0.0.0.0" if public_origin else HOST
+        with ThreadingHTTPServer((bind_host, 6006), GameHandler) as server:
             server.origin = f"http://{HOST}:{server.server_port}"
-            print(f"游戏页面 {server.origin}", flush=True)
-            if not webbrowser.open(server.origin):
+            server.allowed_origins = {server.origin}
+            if public_origin:
+                server.allowed_origins.add(public_origin)
+            print(f"游戏页面 {public_origin or server.origin}", flush=True)
+            if not public_origin and not webbrowser.open(server.origin):
                 print("请在浏览器地址栏打开上面的地址。", flush=True)
             server.serve_forever()
     finally:
@@ -236,7 +241,22 @@ def main(*, browser_capture=False, benchmark_map=None, live_benchmark=False):
                         help="Capture the in-browser game canvas and HUD.")
     parser.add_argument("--benchmark-map", type=int, default=benchmark_map, metavar="N",
                         help="Play distinct benchmark map N, starting at 1.")
+    parser.add_argument("--public-url", metavar="HTTPS_URL", help="Public HTTPS origin for browser capture.")
     args = parser.parse_args()
+    public_origin = None
+    if args.public_url:
+        if not args.browser_capture:
+            parser.error("--public-url requires browser capture.")
+        try:
+            url = urlsplit(args.public_url)
+            port = url.port
+        except ValueError:
+            parser.error("--public-url must be a valid HTTPS origin.")
+        if (url.scheme != "https" or not url.hostname or url.username is not None
+                or url.path not in ("", "/") or url.query or url.fragment):
+            parser.error("--public-url must be an HTTPS origin, e.g. https://example.com:8443.")
+        host = f"[{url.hostname}]" if ":" in url.hostname else url.hostname
+        public_origin = f"https://{host}" + (f":{port}" if port not in (None, 443) else "")
     seed = None
     live_plan = None
     if live_benchmark:
@@ -256,7 +276,7 @@ def main(*, browser_capture=False, benchmark_map=None, live_benchmark=False):
         print(f"实玩 benchmark 地图 {args.benchmark_map}，seed {seed}", flush=True)
     print("正在查找本地模型权重……", flush=True)
     serve(resolve_checkpoint(args.checkpoint), args.device, browser_capture=args.browser_capture,
-          map_seed=seed, live_plan=live_plan)
+          map_seed=seed, live_plan=live_plan, public_origin=public_origin)
 
 
 def report_startup_failure(error):

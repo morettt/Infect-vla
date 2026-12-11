@@ -12,3 +12,13 @@ Play-Model-Browser.bat
 ```
 
 `download_models.py` 使用魔搭官方 SDK 将权重下载到 `model/`，已有文件会跳过。
+
+## 云服务器试玩
+
+将公网 HTTPS 地址转发至服务器端口 6006 后，在服务器运行：
+
+```bash
+python play_model_browser.py --public-url https://你的公网域名:8443
+```
+
+用自己的浏览器打开同一个公网地址。
