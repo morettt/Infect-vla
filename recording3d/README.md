@@ -1,6 +1,6 @@
 # 3D 游戏录制
 
-1. 执行 `pip install -r recording3d/requirements.txt`。
+1. 执行 `pip install -r requirements.txt`。
 2. 双击 `Record-3D-Play.bat`，切到游戏窗口，按 **Win+F9** 开始录制。切出游戏会暂停，切回来继续录。
 3. 再按 **Win+F9** 保存，或按 **Win+F10** 保存并退出。
 
