@@ -1,4 +1,0 @@
-windows-capture>=2.0.0
-pywin32>=311
-av>=19.0.2
-Pillow>=10
