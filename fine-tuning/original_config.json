@@ -1,0 +1,31 @@
+{
+  "format": "mossbound_vit_window5_dt600_v1",
+  "model_config": {
+    "width": 512,
+    "layers": 8,
+    "heads": 8,
+    "ff": 2048,
+    "dropout": 0.1,
+    "max_length": 3971,
+    "image_tokens": 785,
+    "vision_width": 768
+  },
+  "image_size": [
+    448,
+    448
+  ],
+  "epochs": 8,
+  "batch_size": 16,
+  "steps": 46712,
+  "warmup": 4671,
+  "peak_lr": 0.0001,
+  "min_lr": 1e-05,
+  "initial": "/root/autodl-fs/mossbound_round0_reaction100_visual_100k/ema_6.pt",
+  "frames": 100000,
+  "windows": 93417,
+  "ema": 0.999,
+  "data_sources": {
+    "/root/autodl-fs/mossbound_dt600_20k": 20379,
+    "/root/autodl-fs/mossbound_dt600_100k": 79621
+  }
+}
