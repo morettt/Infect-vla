@@ -50,9 +50,9 @@ class VideoWriter:
                     stamp, segment, pixels = item
                     height, width = pixels.shape[:2]
                     if stream is None:
-                        scale = min(1, 1920 / width, 1080 / height)
-                        width_out = max(2, int(width * scale) // 2 * 2)
-                        height_out = max(2, int(height * scale) // 2 * 2)
+                        scale = min(1, 854 / width, 480 / height)
+                        width_out = max(2, min(width // 2, round(width * scale / 2)) * 2)
+                        height_out = max(2, min(height // 2, round(height * scale / 2)) * 2)
                         stream = video.add_stream("libx264", rate=self.fps)
                         stream.width, stream.height = width_out, height_out
                         stream.pix_fmt = "yuv420p"
