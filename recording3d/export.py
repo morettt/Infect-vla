@@ -83,7 +83,7 @@ class Actions:
         return {"dx": dx, "dy": dy, "wheel_delta": wheel, "keys": keys}
 
 
-def export(source, output, interval_ms=200, action_ms=None):
+def export(source, output, interval_ms=300, action_ms=600):
     session = json.loads((source / "session.json").read_text(encoding="utf-8"))
     if session["format"] != "infect-vla-3d-v1" or session["error"] or not session["frames"]:
         raise ValueError("Select a completed 3D recording with at least one frame")
@@ -91,7 +91,6 @@ def export(source, output, interval_ms=200, action_ms=None):
     (output / "images").mkdir()
     count = 0
     period = interval_ms * 1000
-    action_ms = interval_ms if action_ms is None else action_ms
     duration = action_ms * 1000
     origin = next_at = 0
     prior_segment = None
@@ -124,10 +123,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("session", type=Path)
     parser.add_argument("--output", type=Path)
-    parser.add_argument("--interval-ms", type=int, default=200)
-    parser.add_argument("--action-ms", type=int)
+    parser.add_argument("--interval-ms", type=int, default=300)
+    parser.add_argument("--action-ms", type=int, default=600)
     args = parser.parse_args()
-    if args.interval_ms <= 0 or (args.action_ms is not None and args.action_ms <= 0):
+    if args.interval_ms <= 0 or args.action_ms <= 0:
         parser.error("Screenshot interval and action duration must be positive")
     output = args.output or args.session / "training"
     count = export(args.session, output, args.interval_ms, args.action_ms)
