@@ -4,3 +4,8 @@ interval: 250000
 peak_lr: 0.0001
 min_lr: 1.0e-05
 clip: 0.15
+target90:
+  steps: 16000000
+  peak_lr: 0.00025
+  min_lr: 0.00001
+  net_arch: [256, 128]

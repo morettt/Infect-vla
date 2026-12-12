@@ -7,7 +7,7 @@ import sys
 import numpy as np
 import torch
 from stable_baselines3 import PPO
-from train import HERE, EXCLUDED, ReactionEnv, choose, write_json
+from train import HERE, EXCLUDED, ReactionEnv, PracticeEnv, EXTENDED_SIZE, choose, write_json
 
 sys.path.insert(0, str(HERE.parents[1] / "benchmark"))
 from eval_dt600 import browser_page, BrowserPage, key_names
@@ -23,7 +23,8 @@ SHARDS = [
 def collect(model, root, shards=SHARDS):
     used = set(EXCLUDED)
     rng = random.Random(40266011)
-    env = ReactionEnv(excluded=EXCLUDED)
+    cls = PracticeEnv if model.observation_space.shape == (EXTENDED_SIZE,) else ReactionEnv
+    env = cls(excluded=EXCLUDED)
     with browser_page() as browser:
         page = BrowserPage(browser.address)
         try:
