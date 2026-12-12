@@ -9,6 +9,7 @@ from pathlib import Path
 import random
 import shutil
 import sys
+import subprocess
 
 os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
 
@@ -308,6 +309,13 @@ def train(data, output, cache, initial, previous, previous_cache, params):
                                      "sampler_rng": sampler_rng.get_state(), "python_rng": rng.getstate()})
         write(output / "history.json", history)
         print(json.dumps({"phase": "epoch_complete", **report}), flush=True)
+        if first_stage:
+            command = [sys.executable, str(ROOT.parent / "benchmark" / "eval_round0.py"),
+                       str(output / f"ema_{epoch}.pt")]
+            result = subprocess.run(command, check=False)
+            if result.returncode:
+                print(json.dumps({"phase": "benchmark_failed", "epoch": epoch,
+                                  "returncode": result.returncode, "command": command}), flush=True)
 
 
 if __name__ == "__main__":
