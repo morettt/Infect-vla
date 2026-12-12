@@ -89,25 +89,20 @@ def evaluate(checkpoint, workers):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("checkpoint", type=Path, nargs="?")
-    parser.add_argument("--watch", type=Path, help="Evaluate EMA files as they appear in this directory")
-    parser.add_argument("--until", type=int, default=6)
-    parser.add_argument("--workers", type=int, default=4)
     args = parser.parse_args()
-    if (args.checkpoint is None) == (args.watch is None):
-        parser.error("Specify a checkpoint or --watch")
-    if args.workers < 1 or args.until < 1:
-        parser.error("workers and until must be positive")
+    output = bench.BENCH.parent / "fine-tuning" / "round0-output"
+    workers = 4
     torch.set_num_threads(4)
     if args.checkpoint is not None:
-        evaluate(args.checkpoint, args.workers)
+        evaluate(args.checkpoint, workers)
     else:
-        for epoch in range(1, args.until + 1):
-            checkpoint = args.watch / f"ema_{epoch}.pt"
+        for epoch in range(1, 7):
+            checkpoint = output / f"ema_{epoch}.pt"
             if not checkpoint.is_file():
                 print(f"Waiting for {checkpoint}", flush=True)
             while not checkpoint.is_file():
                 time.sleep(5)
-            evaluate(checkpoint, args.workers)
+            evaluate(checkpoint, workers)
 
 
 if __name__ == "__main__":
