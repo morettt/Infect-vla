@@ -10,4 +10,4 @@ dropout: 0.10
 ema_decay: 0.999
 seed: 42
 sampler_seed: 43
-stop_epoch: 6
+stop_epoch: 8

@@ -184,6 +184,14 @@ def collate(rows):
     return tuple(torch.tensor(x) for x in (tokens, positions, images, times, indices, targets, outputs))
 
 
+def resume_config(config, first_stage):
+    if not first_stage:
+        return config
+    # The stopping epoch does not change the eight-epoch LR schedule.
+    training = {key: value for key, value in config["training"].items() if key != "stop_epoch"}
+    return {**config, "training": training}
+
+
 def train(data, output, cache, initial, previous, previous_cache, params):
     torch.set_num_threads(4)
     torch.manual_seed(params["seed"])
@@ -227,7 +235,8 @@ def train(data, output, cache, initial, previous, previous_cache, params):
         config["initial_sha256"] = digest.hexdigest()
         print("Using reproduced Round 0 EMA:", config["initial_sha256"], flush=True)
     cfg = output / "config.json"
-    if latest.exists() and read(cfg) != config:
+    expected_config = resume_config(config, first_stage)
+    if latest.exists() and resume_config(read(cfg), first_stage) != expected_config:
         raise ValueError("Checkpoint configuration differs")
     write(cfg, config)
     base.ROOT = output
@@ -254,7 +263,8 @@ def train(data, output, cache, initial, previous, previous_cache, params):
     history, update = [], 0
     if latest.exists():
         state = torch.load(latest, map_location="cpu", weights_only=True)
-        assert state["config"] == config
+        if resume_config(state["config"], first_stage) != expected_config:
+            raise ValueError("Checkpoint configuration differs")
         history, update = state["history"], state["update"]
         assert update == state["ema_update"] == state["scheduler"]["step"] == len(loader) * len(history)
         model.load_state_dict(state["model"])
