@@ -1,6 +1,6 @@
 """Evaluate and continue a strictly visible, search-free 100 ms PPO teacher."""
 import argparse
-from collections import Counter
+from collections import Counter, deque
 from functools import partial
 import json
 import yaml
@@ -16,7 +16,7 @@ from stable_baselines3.common.callbacks import BaseCallback
 from stable_baselines3.common.utils import FloatSchedule
 from stable_baselines3.common.vec_env import SubprocVecEnv
 
-from env import OBS_SIZE, NodeGame, encode, reward_for
+from env import ENTITY_FIELDS, PLAYER_FIELDS, OBS_SIZE, NodeGame, encode, reward_for
 
 HERE = Path(__file__).resolve().parent
 PLAN = json.loads((HERE.parents[1] / "benchmark/plan.json").read_bytes())
@@ -79,6 +79,7 @@ class ReactionEnv(gym.Env):
         action = int(action)
         result = self.node.send("step", action=action, debug=self.diagnostic)
         after, end = result["status"], result["end"]
+        self.last_status = after
         ticks = after["ticks"] - self.status["ticks"]
         if not 0 < ticks <= 12 or not end and ticks != 12:
             raise RuntimeError("Simulation deviated from the 100 ms decision grid")
@@ -102,6 +103,57 @@ class ReactionEnv(gym.Env):
             self.node.close()
             self.node = None
         self.status = None
+
+
+# Two previous observations, limited to the player and four closest entities.
+HISTORY_WIDTH = PLAYER_FIELDS + 4 * ENTITY_FIELDS
+EXTENDED_SIZE = OBS_SIZE + 2 * HISTORY_WIDTH
+
+
+class PracticeEnv(ReactionEnv):
+    def __init__(self, *, practice=False, **kwargs):
+        super().__init__(**kwargs)
+        self.practice = practice
+        self.failures = deque(maxlen=64)
+        self.observation_space = spaces.Box(-1., 1., (EXTENDED_SIZE,), dtype=np.float32)
+
+    def reset(self, *, seed=None, options=None):
+        retry = (self.practice and seed is None and not options and self.failures
+                 and self.np_random.random() < .2)
+        if retry:
+            options = {"map_seed": self.failures.popleft()}
+        obs, info = super().reset(seed=seed, options=options)
+        self.map_seed = info["map_seed"]
+        self.fresh = not retry
+        self.history = deque([np.zeros(HISTORY_WIDTH, dtype=np.float32)] * 2, maxlen=2)
+        self.clean = True
+        return self.with_history(obs), info
+
+    def with_history(self, obs):
+        result = np.concatenate((obs, *self.history))
+        self.history.append(obs[:HISTORY_WIDTH])
+        return result
+
+    def step(self, action):
+        before = self.status
+        obs, reward, done, timeout, info = super().step(action)
+        after = self.last_status
+        damage = after["damage"] - before["damage"]
+        passed = after["obstacles_passed"] - before["obstacles_passed"]
+        self.clean = self.clean and not damage
+        reward -= 1.5 * damage
+        if passed > 0:
+            if self.clean:
+                reward += .5 * passed
+            self.clean = True
+        if done or timeout:
+            if self.practice and self.fresh and info["trial"]["reason"] != "cleared":
+                self.failures.append(self.map_seed)
+        elif after["cleared"] != before["cleared"]:
+            self.history.clear()
+            self.history.extend([np.zeros(HISTORY_WIDTH, dtype=np.float32)] * 2)
+            self.clean = True
+        return self.with_history(obs), reward, done, timeout, info
 
 
 def evaluate(model, env, entries):
@@ -132,7 +184,8 @@ def evaluate(model, env, entries):
 
 
 class Checkpoints(BaseCallback):
-    def __init__(self, env, entries, output, interval):
+    def __init__(self, env, entries, output, interval, target):
+        self.target = target
         super().__init__()
         self.env, self.entries, self.output = env, entries, output
         self.interval = interval
@@ -154,7 +207,7 @@ class Checkpoints(BaseCallback):
             write_json(self.output / "best_validation.json", stats)
             write_json(self.output / "best_trials.json", rows)
         write_json(self.output / "validation_history.json", self.history)
-        self.stable = len(self.history) >= 3 and all(r["mean_score"] >= 85 for r in self.history[-3:])
+        self.stable = len(self.history) >= 3 and all(r["mean_score"] >= self.target for r in self.history[-3:])
         print(json.dumps({"validation": stats, "best": self.best}), flush=True)
 
     def _on_training_start(self):
@@ -174,19 +227,25 @@ class Checkpoints(BaseCallback):
             self.check()
         self.save("last")
         write_json(self.output / "status.json", {"phase": "done", "decisions": self.num_timesteps,
-                   "best": self.best, "reason": "stable_85" if self.stable else "step_budget"})
+                   "best": self.best, "reason": f"stable_{self.target}" if self.stable else "step_budget"})
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--resume", type=Path)
-    parser.add_argument("--output", type=Path, default=HERE / "output")
+    parser.add_argument("--output", type=Path)
+    parser.add_argument("--target90", action="store_true")
     args = parser.parse_args()
     cfg = yaml.safe_load((HERE / "config.yaml").read_bytes())
+    env_type = PracticeEnv if args.target90 else ReactionEnv
+    args.output = args.output or HERE / ("output90" if args.target90 else "output")
+    if args.target90:
+        cfg.update(cfg["target90"])
     args.output.mkdir(parents=True, exist_ok=False)
     torch.set_num_threads(1)
-    val = ReactionEnv(diagnostic=True)
-    env = SubprocVecEnv([partial(ReactionEnv, excluded=EXCLUDED)] * cfg["workers"])
+    val = env_type(diagnostic=True)
+    factory = partial(PracticeEnv, practice=True) if args.target90 else ReactionEnv
+    env = SubprocVecEnv([partial(factory, excluded=EXCLUDED)] * cfg["workers"])
     try:
         peak, minimum = cfg["peak_lr"], cfg["min_lr"]
         opts = dict(device="cpu", clip_range=cfg["clip"], n_epochs=5, ent_coef=.005,
@@ -194,11 +253,11 @@ def main():
         if args.resume:
             model = PPO.load(args.resume, env=env, **opts)
         else:
-            model = PPO("MlpPolicy", env, seed=43, policy_kwargs=dict(net_arch=[128, 128]), **opts)
+            model = PPO("MlpPolicy", env, seed=43, policy_kwargs=dict(net_arch=cfg.get("net_arch", [128, 128])), **opts)
         env.seed(43)
         model.learning_rate = lambda remaining: minimum + (peak - minimum) * max(0., remaining)
         model.lr_schedule = FloatSchedule(model.learning_rate)
-        callback = Checkpoints(val, PLAN["trials"], args.output, cfg["interval"])
+        callback = Checkpoints(val, PLAN["trials"], args.output, cfg["interval"], 90 if args.target90 else 85)
         model.learn(total_timesteps=cfg["steps"], callback=callback, reset_num_timesteps=False)
     finally:
         env.close()

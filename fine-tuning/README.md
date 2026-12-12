@@ -15,6 +15,14 @@ PPO 每 100 ms 根据可见游戏状态选择按键，按 36 局验证均分保�
 
 参数在 `ppo/config.yaml`。默认从零训练。历史 85.90 分的老师从已有 700 万步权重继续训练，该起点未随仓库发布。如已有该权重，可用 `python fine-tuning/ppo/train.py --resume 路径/best.zip` 替代第一条命令。从零训练的成绩和生成的数据会有差异。
 
+### V1 提升实验
+
+运行 `python fine-tuning/ppo/train.py --target90` 从零训练。参数见 `ppo/config.yaml` 的 `target90`，每约 25 万步验证 36 局，连续三次均分达到 90 或用完 1,600 万步预算后停止。
+
+训练时有 20% 的机会重试失败的训练图，每张最多额外练一次。模型加入前 100 和 200 ms 的玩家与最近四个实体的状态，奖励无伤过障。验证时不重试。新旧模型输入维度不同，请勿混用续训权重。
+
+采集时用 `python fine-tuning/ppo/collect.py --teacher fine-tuning/ppo/output90/best.zip`。请先确认训练数据目录内没有同名目录。
+
 ## V2 · 训练基础视觉策略
 
 下载 [第一批 round0_train_100k.zip](https://www.modelscope.cn/api/v1/models/morelle/Infect-vla/repo?Revision=master&FilePath=fine-tuning%2Fround0_train_100k.zip)，将包内两个目录解压到 `fine-tuning/train-data/`。自行采集过则跳过下载。
