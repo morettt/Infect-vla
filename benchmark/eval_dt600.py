@@ -241,7 +241,7 @@ def play(address, trial, seconds, model, lock, case):
         page.close()
 
 
-def evaluate(output, checkpoint, case, plan, workers):
+def evaluate(output, checkpoint, case, plan, workers, *, predictor_factory=Predictor):
     epoch = checkpoint.stem
     path = output / f"{epoch}_delay_{case}_trials.json"
     rows = read(path) if path.exists() else []
@@ -249,7 +249,7 @@ def evaluate(output, checkpoint, case, plan, workers):
     done = {key(row) for row in rows}
     assert len(rows) == len(done) and done <= expected and len(expected) == 36
     if done != expected:
-        model, lock = Predictor(checkpoint), Lock()
+        model, lock = predictor_factory(checkpoint), Lock()
         with browser_page() as browser, ThreadPoolExecutor(max_workers=workers) as pool:
             jobs = [pool.submit(play,browser.address,trial,plan["seconds_per_trial"],model,lock,case)
                     for trial in plan["trials"] if key(trial) not in done]
