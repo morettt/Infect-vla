@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(1, str(ROOT.parent))
 
 import train_vit as base
-import window_policy_dt600 as policy
+from core import window_policy_dt600 as policy
 
 
 TRAIN_DATA = ROOT / "train-data"
@@ -47,7 +47,9 @@ def load_features(paths, output, cache, root):
     shape = (len(paths), base.CONFIG["image_tokens"], base.CONFIG["vision_width"])
     elements = shape[0] * shape[1] * shape[2]
     total_bytes = elements * 2
-    fingerprint = hashlib.sha256(Path(base.__file__).read_bytes())
+    # Keep existing caches valid after moving architecture.py into core/.
+    source = Path(base.__file__).read_bytes().replace(b"from core.architecture ", b"from architecture ")
+    fingerprint = hashlib.sha256(source)
     fingerprint.update((root / "data.json").read_bytes())
     for path in paths:
         stat = path.stat()

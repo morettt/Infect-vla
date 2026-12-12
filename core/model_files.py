@@ -3,7 +3,7 @@
 from pathlib import Path
 
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parents[1]
 MODEL_DIR = ROOT / "model"
 VISION_FILENAME = "vit_b_16-c867db91.pth"
 POLICY_FILENAME = "ema_7.pt"

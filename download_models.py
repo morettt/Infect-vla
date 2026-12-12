@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 
 from modelscope.hub.file_download import model_file_download
 
-from model_files import MODEL_DIR, POLICY_FILENAME, VISION_FILENAME
+from core.model_files import MODEL_DIR, POLICY_FILENAME, VISION_FILENAME
 
 
 MODEL_ID = "morelle/Infect-vla"

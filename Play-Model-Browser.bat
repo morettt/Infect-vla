@@ -1,1 +1,1 @@
-python "%~dp0play_model_browser.py" %*
+python "%~dp0play\play_model_browser.py" %*

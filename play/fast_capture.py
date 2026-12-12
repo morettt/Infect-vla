@@ -8,7 +8,7 @@ import time
 
 from PIL import Image
 
-DEPENDENCIES = Path(__file__).with_name(".capture_deps")
+DEPENDENCIES = Path(__file__).resolve().parent.parent.joinpath(".capture_deps")
 CAPTURE_ERRORS = (ImportError, OSError, RuntimeError, ValueError, COMError)
 
 

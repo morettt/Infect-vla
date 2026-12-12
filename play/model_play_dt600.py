@@ -13,10 +13,11 @@ import traceback
 from uuid import UUID
 import webbrowser
 
-from model_files import resolve_checkpoint
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from core.model_files import resolve_checkpoint
 
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / "dist"
 HOST = "127.0.0.1"
 ACTION_NAMES = ("上", "下", "左", "右")
@@ -57,7 +58,7 @@ def serve(checkpoint, device, *, browser_capture=False, map_seed=None, live_plan
     print("正在加载 PyTorch……", flush=True)
     import torch
 
-    from predictor import Predictor, validate_history
+    from core.predictor import Predictor, validate_history
 
     torch.set_num_threads(4)
     print(f"正在加载 {checkpoint.name} 和视觉编码器……", flush=True)

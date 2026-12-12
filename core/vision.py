@@ -3,7 +3,7 @@ from torchvision.models import vit_b_16
 from torchvision.models.vision_transformer import interpolate_embeddings
 import torch
 
-from model_files import VISION_FILENAME, require_model
+from core.model_files import VISION_FILENAME, require_model
 
 def load_vision(device):
     weights = torch.load(require_model(VISION_FILENAME), map_location="cpu", weights_only=True)

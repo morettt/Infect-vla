@@ -9,8 +9,8 @@ from PIL import Image
 import torch
 from torchvision.transforms import Compose, InterpolationMode, Normalize, Resize, ToTensor
 
-import model_config as base
-import window_policy_dt600 as policy
+from core import model_config as base
+from core import window_policy_dt600 as policy
 
 
 def history_steps(gap_ms):

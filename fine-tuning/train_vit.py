@@ -8,7 +8,7 @@ from PIL import Image
 import torch
 from torchvision.transforms import Compose, InterpolationMode, Normalize, Resize, ToTensor
 
-from architecture import ClickTransformer, CONFIG as PVZ_CONFIG
+from core.architecture import ClickTransformer, CONFIG as PVZ_CONFIG
 from vision import load_vision
 
 ROOT = Path(__file__).resolve().parent

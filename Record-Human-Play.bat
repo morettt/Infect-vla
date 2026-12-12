@@ -1,3 +1,3 @@
 @echo off
-node "%~dp0record-server.cjs" --open
+node "%~dp0recording2d\record-server.cjs" --open
 if errorlevel 1 pause
