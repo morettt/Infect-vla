@@ -10,6 +10,7 @@ import eval_dt600 as bench
 sys.path.insert(0, str(bench.BENCH.parent / "fine-tuning"))
 
 import torch
+import yaml
 from torchvision.transforms import Compose, InterpolationMode, Normalize, Resize, ToTensor
 
 from core.predictor import Predictor, benchmark_sampler, inference_dtype, validate_history
@@ -96,7 +97,8 @@ def main():
     if args.checkpoint is not None:
         evaluate(args.checkpoint, workers)
     else:
-        for epoch in range(1, 7):
+        config = yaml.safe_load((output.parent / "round0.yaml").read_bytes())
+        for epoch in range(1, config["stop_epoch"] + 1):
             checkpoint = output / f"ema_{epoch}.pt"
             if not checkpoint.is_file():
                 print(f"Waiting for {checkpoint}", flush=True)
