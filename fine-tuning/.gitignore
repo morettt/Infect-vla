@@ -4,3 +4,4 @@ output/
 initial/
 train-data/*
 !train-data/.gitkeep
+/round0-output/

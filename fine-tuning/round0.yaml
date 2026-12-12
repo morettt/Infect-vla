@@ -1,0 +1,13 @@
+epochs: 8
+batch_size: 16
+peak_lr: 0.0003
+min_lr: 0.00003
+warmup_steps: 100
+weight_decay: 0.01
+adam_betas: [0.9, 0.95]
+grad_clip: 1.0
+dropout: 0.10
+ema_decay: 0.999
+seed: 42
+sampler_seed: 43
+stop_epoch: 6

@@ -1,9 +1,40 @@
-# 复现 DT600
+﻿# 从 PPO 到 DT600
 
-1. 下载 [dt600_train_100k.zip](https://www.modelscope.cn/api/v1/models/morelle/Infect-vla/repo?Revision=master&FilePath=fine-tuning%2Fdt600_train_100k.zip)，解压到这里的 `train-data/`。它包含两批共 100,000 张 JPEG 及各自的动作清单。ZIP 的 SHA-256 为 `22519cd20dbca53f57d974340fd67058208f37ccc778ab379cfd024b98a8ad46`。
-2. 将原始 Round 0 第 6 轮 EMA 放到 `initial/round0_ema_6.pt`。云端原件在 `/root/autodl-fs/mossbound_round0_reaction100_visual_100k/ema_6.pt`。
-3. 在 CUDA 环境执行 `pip install -r fine-tuning/requirements.txt`，然后运行 `python fine-tuning/train_dt600.py`。输出在 `fine-tuning/output/`，项目发布版对应 `ema_7.pt`。
+在项目根目录按主 README 安装依赖，再运行 `pip install -r fine-tuning/requirements.txt`。V2 和 V3 训练需要 CUDA，两个阶段的 ViT 缓存合计约 228 GiB。
 
-训练默认读取 `config.yaml`，其他配置文件可通过 `--config` 指定。`original_config.json` 是原版训练的配置记录。云端训练脚本所用的 vla 环境当前为 Python 3.10、PyTorch 2.11.0+cu128、torchvision 0.26.0+cu128、Pillow 12.3.0。冻结 ViT 特征缓存需要约 112 GiB 的磁盘空间；已完成的缓存和断点可在下次训练时复用。
+## V1 · 训练 PPO 老师并采集数据
 
-运行 `python fine-tuning/train_dt600.py --check-data` 可以只核对数据清单和五帧样本结构。
+使用下方魔搭数据包可跳过这一步。自行采集需要 Node.js 和 Chrome 或 Edge，先确保 `fine-tuning/train-data/` 下没有同名数据目录。
+
+```bash
+python fine-tuning/ppo/train.py
+python fine-tuning/ppo/collect.py
+```
+
+PPO 每 100 ms 根据可见游戏状态选择按键，按 36 局验证均分保存 `fine-tuning/ppo/output/best.zip`。采集脚本用该权重生成两批图像和动作标签，排除原验证及盲测地图。
+
+参数在 `ppo/config.yaml`。默认从零训练。历史 85.90 分的老师从已有 700 万步权重继续训练，该起点未随仓库发布。如已有该权重，可用 `python fine-tuning/ppo/train.py --resume 路径/best.zip` 替代第一条命令。从零训练的成绩和生成的数据会有差异。
+
+## V2 · 训练基础视觉策略
+
+下载 [第一批 round0_train_100k.zip](https://www.modelscope.cn/api/v1/models/morelle/Infect-vla/repo?Revision=master&FilePath=fine-tuning%2Fround0_train_100k.zip)，将包内两个目录解压到 `fine-tuning/train-data/`。自行采集过则跳过下载。
+
+```bash
+python fine-tuning/train_round0.py --check-data
+python fine-tuning/train_round0.py
+```
+
+第一批共 102,802 张图、100,026 个五图窗口。冻结 ViT，随机初始化策略，每 300 ms 一张图，预测 3 段各 100 ms 的动作。按 `round0.yaml` 的 8 轮学习率曲线跑到第 6 轮，生成 `fine-tuning/round0-output/ema_6.pt`。
+
+## V3 · 延迟适配
+
+下载 [第二批 dt600_train_100k.zip](https://www.modelscope.cn/api/v1/models/morelle/Infect-vla/repo?Revision=master&FilePath=fine-tuning%2Fdt600_train_100k.zip)，将包内两个目录解压到同一位置。自行采集过则跳过下载。
+
+```bash
+python fine-tuning/train_dt600.py --check-data
+python fine-tuning/train_dt600.py
+```
+
+自动加载 V2 第 6 轮权重。未生成时读取 `fine-tuning/initial/round0_ema_6.pt`。第二批共 100,000 张图、93,417 个窗口，按 100–600 ms 随机间隔抽取 5 张图，加入时间差和实际历史按键，预测 6 段各 100 ms 的动作。
+
+参数在 `config.yaml`，默认训练 8 轮，发布版对应 `fine-tuning/output/ema_7.pt`。两阶段均可重跑原命令从上一个完整轮次恢复。
