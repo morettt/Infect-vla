@@ -34,7 +34,7 @@ python fine-tuning/train_round0.py
 
 第一批共 102,802 张图、100,026 个五图窗口。冻结 ViT，随机初始化策略，每 300 ms 一张图，预测 3 段各 100 ms 的动作。按 `round0.yaml` 的 8 轮学习率曲线跑到第 6 轮，生成 `fine-tuning/round0-output/ema_6.pt`。
 
-每轮保存 EMA 后自动跑 36 局评测，温度 0.55、0 ms 延迟。也可以用 `python benchmark/eval_round0.py fine-tuning/round0-output/ema_1.pt` 单独评测指定轮次，或用 `python benchmark/eval_round0.py --watch fine-tuning/round0-output` 为此前已启动的训练逐轮补测。
+每轮保存 EMA 后自动跑 36 局评测，温度 0.55、0 ms 延迟。也可以用 `python benchmark/eval_round0.py fine-tuning/round0-output/ema_1.pt` 单独评测指定轮次，或用 `python benchmark/eval_round0.py` 为此前已启动的训练逐轮补测。
 
 ## V3 · 延迟适配
 
