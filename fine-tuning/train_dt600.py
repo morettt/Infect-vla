@@ -7,6 +7,8 @@ import math
 import os
 from pathlib import Path
 import random
+import shutil
+import sys
 
 os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
 
@@ -15,20 +17,95 @@ import yaml
 from torch.nn import functional as F
 from torch.utils.data import DataLoader, Dataset
 
-import reaction100_round0 as round0
-from reaction100_round0_cache import load_features
-from train_window import ModelEMA
+ROOT = Path(__file__).resolve().parent
+sys.path.insert(1, str(ROOT.parent))
+
 import train_vit as base
 import window_policy_dt600 as policy
 
 
-ROOT = Path(__file__).resolve().parent
 TRAIN_DATA = ROOT / "train-data"
 MANIFESTS = (
     "e12a6526b997765070de78ddb64acb626da745bae766ee99a75c6335127a7ea7",
     "69afc6e6013c507e27ae59274bd1df49063a895104a87612953b3eaf797b388b",
 )
 INITIAL_SHA = "963c94af5ccc3ac7638476d340befa6c3cb856eaa9ceda758a5d2f1f12952e68"
+
+
+def read(path):
+    return json.loads(path.read_bytes())
+
+
+def write(path, data):
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    temporary.replace(path)
+
+
+def load_features(paths, output, cache, root):
+
+    shape = (len(paths), base.CONFIG["image_tokens"], base.CONFIG["vision_width"])
+    elements = shape[0] * shape[1] * shape[2]
+    total_bytes = elements * 2
+    fingerprint = hashlib.sha256(Path(base.__file__).read_bytes())
+    fingerprint.update((root / "data.json").read_bytes())
+    for path in paths:
+        stat = path.stat()
+        fingerprint.update(f"{path}\0{stat.st_size}\0{stat.st_mtime_ns}\n".encode())
+    signature = fingerprint.hexdigest()
+
+    cache.mkdir(parents=True, exist_ok=True)
+    index = cache / "index.json"
+    feature_file = cache / "features.fp16"
+    completed = 0
+    if index.is_file():
+        manifest = read(index)
+        if (manifest["signature"] != signature or manifest["shape"] != list(shape)
+                or feature_file.stat().st_size != total_bytes):
+            raise ValueError("Frozen ViT cache does not match the ordered training images")
+        completed = manifest["completed"]
+        if not 0 <= completed <= len(paths):
+            raise ValueError("Invalid frozen ViT cache cursor")
+    if completed == len(paths):
+        print(f"Reusing frozen ViT cache: {completed} images", flush=True)
+        return torch.from_file(str(feature_file), size=elements, dtype=torch.float16).view(shape)
+
+    need = (len(paths) - completed) * shape[1] * shape[2] * 2
+    if shutil.disk_usage(cache).free < need + 2 * 1024**3:
+        raise RuntimeError(f"Frozen ViT cache requires {need / 1024**3:.2f} GiB more at {cache}")
+    buffer = torch.from_file(str(feature_file), shared=True, size=elements, dtype=torch.float16).view(shape)
+    print(f"Frozen ViT cache: {completed}/{len(paths)} images, {total_bytes / 1024**3:.2f} GiB", flush=True)
+    with feature_file.open("r+b", buffering=0) as stream:
+        while completed < len(paths):
+            end = min(completed + 1024, len(paths))
+            buffer[completed:end].copy_(base.extract_features(paths[completed:end]))
+            os.fsync(stream.fileno())
+            completed = end
+            manifest = {"signature": signature, "shape": shape, "completed": completed}
+            write(index, manifest)
+            status = {"phase": "feature_cache", "completed_images": completed, "total_images": len(paths)}
+            write(output / "progress.json", status)
+            print(status, flush=True)
+    return torch.from_file(str(feature_file), size=elements, dtype=torch.float16).view(shape)
+
+
+class ModelEMA:
+    def __init__(self, model, decay):
+        self.decay = decay
+        self.parameters = dict(model.named_parameters())
+        self.shadow = {name: param.detach().to(dtype=torch.float32, copy=True)
+                       for name, param in self.parameters.items()}
+
+    @torch.no_grad()
+    def update(self, step):
+        decay = min(self.decay, (1 + step) / (10 + step))
+        weights = [param.detach().float() for param in self.parameters.values()]
+        torch._foreach_lerp_(list(self.shadow.values()), weights, 1 - decay)
+
+    @torch.no_grad()
+    def load_state_dict(self, state):
+        for name, value in self.shadow.items():
+            value.copy_(state[name])
 
 
 class TeacherWindows(Dataset):
@@ -118,14 +195,14 @@ def train(data, output, cache, initial, previous, previous_cache, params):
               "training": params}
     config["data_sources"] = {str(root): last - first for root, first, last in dataset.ranges}
     cfg = output / "config.json"
-    if latest.exists() and round0.read(cfg) != config:
+    if latest.exists() and read(cfg) != config:
         raise ValueError("Checkpoint configuration differs")
-    round0.write(cfg, config)
+    write(cfg, config)
     base.ROOT = output
     with torch.random.fork_rng(devices=[torch.cuda.current_device()]):
         shards = [
-            (first, last, load_features(base, dataset.paths[first:last], output,
-                                        cache if root == data else previous_cache, [(root, None)]))
+            (first, last, load_features(dataset.paths[first:last], output,
+                                        cache if root == data else previous_cache, root))
             for root, first, last in dataset.ranges
         ]
     model = policy.WindowPolicyDT600(base.VOCAB_SIZE, model_config)
@@ -184,7 +261,7 @@ def train(data, output, cache, initial, previous, previous_cache, params):
             loss_sum += loss.item() * len(ids)
             if step == 1 or step % 100 == 0 or step == len(loader):
                 status = {"epoch": epoch, "step": step, "steps": len(loader), "loss": loss.item(), "lr": lr}
-                round0.write(output / "progress.json", status)
+                write(output / "progress.json", status)
                 print(json.dumps(status), flush=True)
         report = {"epoch": epoch, "loss": loss_sum / len(dataset), "lr": lr}
         history.append(report)
@@ -196,7 +273,7 @@ def train(data, output, cache, initial, previous, previous_cache, params):
                                      "model": model.state_dict(), "optimizer": optimizer.state_dict(), "ema": ema.shadow,
                                      "torch_rng": torch.get_rng_state(), "cuda_rng": torch.cuda.get_rng_state_all(),
                                      "sampler_rng": sampler_rng.get_state(), "python_rng": rng.getstate()})
-        round0.write(output / "history.json", history)
+        write(output / "history.json", history)
         print(json.dumps({"phase": "epoch_complete", **report}), flush=True)
 
 
