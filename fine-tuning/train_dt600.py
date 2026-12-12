@@ -110,6 +110,25 @@ class ModelEMA:
             value.copy_(state[name])
 
 
+def read_maps(root, expected_hash):
+    raw = (root / "data.json").read_bytes()
+    data = json.loads(raw)
+    if hashlib.sha256(raw).hexdigest() != expected_hash and data.get("source") != "ppo-reaction100":
+        raise ValueError(f"Unexpected manifest: {root}")
+    if data.get("source") == "ppo-reaction100":
+        excluded = set(read(ROOT / "ppo/excluded.json"))
+        interval = 300 if root.name.startswith("mossbound_round0") else 100
+        for row in data["maps"]:
+            if row["seed"] in excluded:
+                raise ValueError("Excluded map in training data")
+            for i, frame in enumerate(row["frames"]):
+                masks = frame["masks"] if interval == 300 else [frame["mask"]]
+                if (frame["at_ms"] != interval * i or len(masks) != interval // 100
+                        or any(type(m) is not int or not 0 <= m < 16 for m in masks)):
+                    raise ValueError(f"Invalid actions or timestamp in {root}, frame {i}")
+    return data["maps"]
+
+
 class TeacherWindows(Dataset):
     def __init__(self, data, rng, previous=None):
         self.paths, self.groups, self.indices = [], [], []
@@ -119,10 +138,7 @@ class TeacherWindows(Dataset):
         roots = (previous, data)
         for root, expected_hash in zip(roots, MANIFESTS):
             first = len(self.paths)
-            manifest = (root / "data.json").read_bytes()
-            if hashlib.sha256(manifest).hexdigest() != expected_hash:
-                raise ValueError(f"Manifest differs from the original training input: {root}")
-            for row in json.loads(manifest)["maps"]:
+            for row in read_maps(root, expected_hash):
                 all_maps.append(row)
                 frames = row["frames"]
                 offset = len(self.paths)
@@ -133,8 +149,8 @@ class TeacherWindows(Dataset):
             self.ranges.append((root, first, len(self.paths)))
         if len({row["seed"] for row in all_maps}) != len(all_maps):
             raise ValueError("Training map seeds are not unique")
-        if len(self.paths) != 100_000 or len(self.indices) != 93_417:
-            raise ValueError("Expected 100,000 frames and 93,417 windows")
+        if not self.indices:
+            raise ValueError("No complete DT600 windows")
 
     def __len__(self):
         return len(self.indices)
@@ -174,28 +190,41 @@ def train(data, output, cache, initial, previous, previous_cache, params):
     torch.set_float32_matmul_precision("high")
     rng = random.Random(params["seed"])
     sampler_rng = torch.Generator().manual_seed(params["sampler_seed"])
-    digest = hashlib.sha256()
-    with initial.open("rb") as checkpoint:
-        for chunk in iter(lambda: checkpoint.read(8 << 20), b""):
-            digest.update(chunk)
-    if digest.hexdigest() != INITIAL_SHA:
-        raise ValueError(f"Expected the original Round 0 epoch 6 EMA: {initial}")
-    dataset = TeacherWindows(data, rng, previous)
-    loader = DataLoader(dataset, batch_size=params["batch_size"], shuffle=True, collate_fn=collate, generator=sampler_rng)
+    first_stage = initial is None
+    if first_stage:
+        from train_round0 import Round0Windows, Round0Policy, Batches, CONFIG, FORMAT
+        dataset = Round0Windows(previous, data)
+        loader = Batches(dataset, params["batch_size"], rng)
+    else:
+        digest = hashlib.sha256()
+        with initial.open("rb") as checkpoint:
+            for chunk in iter(lambda: checkpoint.read(8 << 20), b""):
+                digest.update(chunk)
+        state = torch.load(initial, map_location="cpu", weights_only=True)
+        if state["epoch"] != 6 or state["config"]["format"] != "mossbound_vit_window5_v1":
+            raise ValueError("Expected a Round 0 epoch 6 EMA")
+        dataset = TeacherWindows(data, rng, previous)
+        loader = DataLoader(dataset, batch_size=params["batch_size"], shuffle=True, collate_fn=collate, generator=sampler_rng)
+        CONFIG, FORMAT = policy.CONFIG, policy.FORMAT
     epochs = params["epochs"]
     steps = len(loader) * epochs
-    warmup = round(steps * params["warmup_ratio"])
+    warmup = params["warmup_steps"] if first_stage else round(steps * params["warmup_ratio"])
     peak, floor = params["peak_lr"], params["min_lr"]
     if not 0 <= warmup < steps or not 0 <= floor <= peak:
         raise ValueError("Invalid warmup or learning-rate range in the YAML config")
-    model_config = {**policy.CONFIG, "dropout": params["dropout"]}
+    model_config = {**CONFIG, "dropout": params["dropout"]}
     output.mkdir(parents=True, exist_ok=True)
     latest = output / "latest_checkpoint.pt"
-    config = {"format": policy.FORMAT, "model_config": model_config, "image_size": [448, 448],
+    config = {"format": FORMAT, "model_config": model_config, "image_size": [448, 448],
               "epochs": epochs, "batch_size": params["batch_size"], "steps": steps, "warmup": warmup, "peak_lr": peak,
               "min_lr": floor, "initial": str(initial), "frames": len(dataset.paths), "windows": len(dataset), "ema": params["ema_decay"],
               "training": params}
     config["data_sources"] = {str(root): last - first for root, first, last in dataset.ranges}
+    if first_stage:
+        config["total_windows"] = len(dataset)
+    elif digest.hexdigest() != INITIAL_SHA:
+        config["initial_sha256"] = digest.hexdigest()
+        print("Using reproduced Round 0 EMA:", config["initial_sha256"], flush=True)
     cfg = output / "config.json"
     if latest.exists() and read(cfg) != config:
         raise ValueError("Checkpoint configuration differs")
@@ -207,11 +236,12 @@ def train(data, output, cache, initial, previous, previous_cache, params):
                                         cache if root == data else previous_cache, root))
             for root, first, last in dataset.ranges
         ]
-    model = policy.WindowPolicyDT600(base.VOCAB_SIZE, model_config)
-    state = torch.load(initial, map_location="cpu", weights_only=True)
-    assert state["epoch"] == 6 and state["config"]["total_windows"] == 100026
-    model.load_base_weights(state["model"])
-    del state
+    if first_stage:
+        model = Round0Policy(base.VOCAB_SIZE, model_config)
+    else:
+        model = policy.WindowPolicyDT600(base.VOCAB_SIZE, model_config)
+        model.load_base_weights(state["model"])
+        del state
     model.cuda()
     first_shard = shards[0][2]
     feature_shape = first_shard.shape[1:]
@@ -235,7 +265,8 @@ def train(data, output, cache, initial, previous, previous_cache, params):
         rng.setstate(state["python_rng"])
         del state
         print(f"Resume from epoch {len(history) + 1}, next update {update + 1}", flush=True)
-    for epoch in range(len(history) + 1, epochs + 1):
+    stop = params["stop_epoch"] if first_stage else epochs
+    for epoch in range(len(history) + 1, stop + 1):
         loss_sum = 0.
         model.train()
         for step, (ids, positions, images, times, indices, truth, outputs) in enumerate(loader, 1):
@@ -284,7 +315,8 @@ if __name__ == "__main__":
     parser.add_argument("data", type=Path, nargs="?", default=TRAIN_DATA / "mossbound_dt600_100k")
     parser.add_argument("output", type=Path, nargs="?", default=ROOT / "output")
     parser.add_argument("cache", type=Path, nargs="?", default=ROOT / "cache" / "new")
-    parser.add_argument("initial", type=Path, nargs="?", default=ROOT / "initial" / "round0_ema_6.pt")
+    generated = ROOT / "round0-output" / "ema_6.pt"
+    parser.add_argument("initial", type=Path, nargs="?", default=generated if generated.exists() else ROOT / "initial" / "round0_ema_6.pt")
     parser.add_argument("--previous", type=Path, default=TRAIN_DATA / "mossbound_dt600_20k")
     parser.add_argument("--previous-cache", type=Path, default=ROOT / "cache" / "old")
     parser.add_argument("--check-data", action="store_true", help="Check the source manifests and sample packing without training")

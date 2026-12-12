@@ -1,0 +1,6 @@
+workers: 12
+steps: 8000000
+interval: 250000
+peak_lr: 0.0001
+min_lr: 1.0e-05
+clip: 0.15
