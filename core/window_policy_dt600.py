@@ -4,7 +4,7 @@ import torch
 from torch import nn
 from torch.utils.checkpoint import checkpoint
 
-import model_config as base
+from core import model_config as base
 
 CONTEXT = 5
 STEPS = MAX_GAP = 6

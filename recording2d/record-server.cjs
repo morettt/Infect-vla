@@ -6,7 +6,7 @@ const path = require("node:path");
 const host = "127.0.0.1";
 const port = 37632;
 const origin = `http://${host}:${port}`;
-const output = path.join(__dirname, "train-data-storage-folder-new");
+const output = path.join(__dirname, "..", "train-data-storage-folder-new");
 const images = path.join(output, "images");
 const data = path.join(output, "data.json");
 const runs = path.join(output, "runs.jsonl");
@@ -123,7 +123,7 @@ async function start() {
       const pathname = new URL(req.url, origin).pathname;
       if (req.method === "GET" && Object.hasOwn(assets, pathname)) {
         const [name, type] = assets[pathname];
-        const content = await fs.readFile(path.join(__dirname, "dist", name));
+        const content = await fs.readFile(path.join(__dirname, "..", "dist", name));
         res.writeHead(200, { "Content-Type": type, "Cache-Control": "no-store" }).end(content);
         return;
       }

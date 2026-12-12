@@ -1,6 +1,6 @@
 """Token conventions and frozen vision encoder shared by the local runners."""
-from architecture import ClickTransformer, CONFIG as ARCH_CONFIG
-from vision import load_vision
+from core.architecture import ClickTransformer, CONFIG as ARCH_CONFIG
+from core.vision import load_vision
 
 PAD, BOS, USER, ASSISTANT, END = range(5)
 ACTION_OFFSET = 5

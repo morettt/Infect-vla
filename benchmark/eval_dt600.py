@@ -22,8 +22,8 @@ sys.path.insert(0, str(BENCH.parent))
 
 import torch
 from browser import BrowserPage
-from model_files import resolve_checkpoint
-from predictor import Predictor, history_steps
+from core.model_files import resolve_checkpoint
+from core.predictor import Predictor, history_steps
 
 
 def read(path):
