@@ -32,7 +32,7 @@ python fine-tuning/train_round0.py --check-data
 python fine-tuning/train_round0.py
 ```
 
-第一批共 102,802 张图、100,026 个五图窗口。冻结 ViT，随机初始化策略，每 300 ms 一张图，预测 3 段各 100 ms 的动作。按 `round0.yaml` 训练 8 轮，每轮保存 EMA。V3 使用第 6 轮的 `fine-tuning/round0-output/ema_6.pt`。
+第一批共 102,802 张图、100,026 个五图窗口。冻结 ViT，随机初始化策略，每 300 ms 一张图，预测 3 段各 100 ms 的动作。按 `round0.yaml` 训练 8 轮，每轮保存 EMA。新版 V3 默认使用第 7 轮的 `fine-tuning/round0-output/ema_7.pt`。
 
 每轮保存 EMA 后自动跑 36 局评测，温度 0.55、0 ms 延迟。也可以用 `python benchmark/eval_round0.py fine-tuning/round0-output/ema_1.pt` 单独评测指定轮次，或用 `python benchmark/eval_round0.py` 为此前已启动的训练逐轮补测。
 
@@ -45,6 +45,6 @@ python fine-tuning/train_dt600.py --check-data
 python fine-tuning/train_dt600.py
 ```
 
-自动加载 V2 第 6 轮权重。未生成时读取 `fine-tuning/initial/round0_ema_6.pt`。第二批共 100,000 张图、93,417 个窗口，按 100–600 ms 随机间隔抽取 5 张图，加入时间差和实际历史按键，预测 6 段各 100 ms 的动作。
+新训练优先读取 V2 第 7 轮权重，缺失时依次查找第 6 轮和 `fine-tuning/initial/round0_ema_6.pt`。续训沿用原实验的起始权重。第二批共 100,000 张图、93,417 个窗口，按 100–600 ms 随机间隔抽取 5 张图，加入时间差和实际历史按键，预测 6 段各 100 ms 的动作。
 
 参数在 `config.yaml`，默认训练 8 轮，发布版对应 `fine-tuning/output/ema_7.pt`。两阶段均可重跑原命令从上一个完整轮次恢复。

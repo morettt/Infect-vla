@@ -192,6 +192,17 @@ def resume_config(config, first_stage):
     return {**config, "training": training}
 
 
+def default_initial_checkpoint(output):
+    if (output / "latest_checkpoint.pt").is_file():
+        return Path(read(output / "config.json")["initial"])
+    generated = ROOT / "round0-output"
+    for epoch in (7, 6):
+        path = generated / f"ema_{epoch}.pt"
+        if path.is_file():
+            return path
+    return ROOT / "initial" / "round0_ema_6.pt"
+
+
 def train(data, output, cache, initial, previous, previous_cache, params):
     torch.set_num_threads(4)
     torch.manual_seed(params["seed"])
@@ -210,8 +221,9 @@ def train(data, output, cache, initial, previous, previous_cache, params):
             for chunk in iter(lambda: checkpoint.read(8 << 20), b""):
                 digest.update(chunk)
         state = torch.load(initial, map_location="cpu", weights_only=True)
-        if state["epoch"] != 6 or state["config"]["format"] != "mossbound_vit_window5_v1":
-            raise ValueError("Expected a Round 0 epoch 6 EMA")
+        if state["epoch"] not in (6, 7) or state["config"]["format"] != "mossbound_vit_window5_v1":
+            raise ValueError("Expected a Round 0 epoch 6 or 7 EMA")
+        print(f"Initializing DT600 from Round 0 EMA epoch {state['epoch']}: {initial}", flush=True)
         dataset = TeacherWindows(data, rng, previous)
         loader = DataLoader(dataset, batch_size=params["batch_size"], shuffle=True, collate_fn=collate, generator=sampler_rng)
         CONFIG, FORMAT = policy.CONFIG, policy.FORMAT
@@ -333,8 +345,7 @@ if __name__ == "__main__":
     parser.add_argument("data", type=Path, nargs="?", default=TRAIN_DATA / "mossbound_dt600_100k")
     parser.add_argument("output", type=Path, nargs="?", default=ROOT / "output")
     parser.add_argument("cache", type=Path, nargs="?", default=ROOT / "cache" / "new")
-    generated = ROOT / "round0-output" / "ema_6.pt"
-    parser.add_argument("initial", type=Path, nargs="?", default=generated if generated.exists() else ROOT / "initial" / "round0_ema_6.pt")
+    parser.add_argument("initial", type=Path, nargs="?")
     parser.add_argument("--previous", type=Path, default=TRAIN_DATA / "mossbound_dt600_20k")
     parser.add_argument("--previous-cache", type=Path, default=ROOT / "cache" / "old")
     parser.add_argument("--check-data", action="store_true", help="Check the source manifests and sample packing without training")
@@ -347,4 +358,5 @@ if __name__ == "__main__":
         inputs = collate([dataset[0], dataset[len(dataset) - 1]])
         print(f"{len(dataset.paths):,} frames, {len(dataset):,} windows, action targets {tuple(inputs[-2].shape)}")
     else:
-        train(args.data, args.output, args.cache, args.initial, args.previous, args.previous_cache, params)
+        initial = args.initial if args.initial is not None else default_initial_checkpoint(args.output)
+        train(args.data, args.output, args.cache, initial, args.previous, args.previous_cache, params)
