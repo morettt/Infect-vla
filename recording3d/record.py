@@ -1,7 +1,6 @@
-"""Record one foreground Windows game window and its native keyboard/mouse input."""
+"""Record the Windows desktop and its native keyboard/mouse input."""
 
 import argparse
-import ctypes
 from datetime import datetime
 from export import Actions, read_rows
 import json
@@ -90,9 +89,8 @@ def save_labels(folder, segments):
 
 
 class Recording:
-    def __init__(self, hwnd, folder):
-        self.hwnd, self.folder = hwnd, folder
-        self.title = win32gui.GetWindowText(hwnd)
+    def __init__(self, folder):
+        self.folder = folder
         self.start = now_us()
         self.segments = []
         self.active = None
@@ -103,12 +101,12 @@ class Recording:
         self.writer = ImageWriter(folder)
         self.events = (folder / "macroEvents.jsonl").open("w", encoding="utf-8")
         self.cursor = (folder / "mouseMoveToMacroEvents.jsonl").open("w", encoding="utf-8")
-        capture = WindowsCapture(window_hwnd=hwnd, cursor_capture=False)
+        capture = WindowsCapture(monitor_index=1, cursor_capture=False)
 
         @capture.event
         def on_frame_arrived(frame, _control):
             segment = self.active
-            if segment is None or win32gui.GetForegroundWindow() != self.hwnd:
+            if segment is None:
                 return
             captured = frame.timespan // 10
             # WGC provides QPC in 100 ns units, while perf_counter_ns uses the same clock.
@@ -127,7 +125,7 @@ class Recording:
             self.closed = True
 
         try:
-            self.focus()
+            self.begin()
             self.control = capture.start_free_threaded()
         except Exception:
             self.events.close()
@@ -135,18 +133,13 @@ class Recording:
             self.writer.finish()
             raise
 
-    def focus(self):
-        focused = win32gui.GetForegroundWindow() == self.hwnd and not win32gui.IsIconic(self.hwnd)
-        if focused and self.active is None:
-            self.keys, self.buttons = initial_buttons()
-            segment = {"id": len(self.segments), "start_us": now_us() - self.start,
-                       "held_keys": [KEYS[key] for key in sorted(self.keys)],
-                       "held_buttons": sorted(self.buttons)}
-            self.segments.append(segment)
-            self.active = segment
-        elif not focused and self.active is not None:
-            self.pause()
-        return focused
+    def begin(self):
+        self.keys, self.buttons = initial_buttons()
+        segment = {"id": len(self.segments), "start_us": now_us() - self.start,
+                   "held_keys": [KEYS[key] for key in sorted(self.keys)],
+                   "held_buttons": sorted(self.buttons)}
+        self.segments.append(segment)
+        self.active = segment
 
     def pause(self):
         segment = self.active
@@ -171,7 +164,7 @@ class Recording:
     def mouse(self, at, raw, position):
         flags = raw.buttons & 0xFFFF
         x, y = position
-        wx, wy = win32gui.ScreenToClient(self.hwnd, position)
+        wx, wy = position
         coords = {"mouseX": x, "mouseY": y, "windowX": wx, "windowY": wy}
         if raw.dx or raw.dy:
             write_row(self.cursor, self.row(at, 2, **coords))
@@ -197,7 +190,7 @@ class Recording:
             self.writer.finish()
             self.events.close()
             self.cursor.close()
-            metadata = {"format": "infect-vla-3d-jpeg-v2", "title": self.title, "interval_ms": 300,
+            metadata = {"format": "infect-vla-3d-jpeg-v2", "monitor_index": 1, "interval_ms": 300,
                         "frames": self.writer.count, "dropped_frames": self.writer.dropped,
                         "segments": self.segments,
                         "error": str(self.writer.error) if self.writer.error else None}
@@ -220,7 +213,7 @@ class Recorder:
         self.command = command
 
     def accept_input(self):
-        return self.session is not None and self.session.focus()
+        return self.session is not None
 
     def key(self, *event):
         self.session.key(*event)
@@ -243,20 +236,13 @@ class Recorder:
             if self.session is not None:
                 self.stop()
             else:
-                hwnd = win32gui.GetForegroundWindow()
-                title = win32gui.GetWindowText(hwnd) if hwnd else ""
-                if not title or win32gui.GetClassName(hwnd) in ("ConsoleWindowClass", "CASCADIA_HOSTING_WINDOW_CLASS", "PseudoConsoleWindow"):
-                    print("请切到要录制的游戏窗口，再按 Ctrl+I。", flush=True)
-                    return
                 folder = self.output / datetime.now().strftime("%Y%m%d-%H%M%S-%f")
                 folder.mkdir(parents=True)
-                self.session = Recording(hwnd, folder)
-                print(f"正在录制 {title}。切出游戏会暂停。", flush=True)
+                self.session = Recording(folder)
+                print("Recording screen 1 + keyboard/mouse. Ctrl+I to save.", flush=True)
         if self.session is not None:
             if self.session.closed or self.session.control.is_finished() or self.session.writer.error:
                 self.stop()
-            else:
-                self.session.focus()
 
 
 def main():
@@ -265,10 +251,7 @@ def main():
     args = parser.parse_args()
     recorder = Recorder(args.output)
     raw = RawInput(recorder)
-    print("切到游戏窗口，按 Ctrl+I 开始或停止录制。Win+F10 退出。", flush=True)
-    console = ctypes.windll.kernel32.GetConsoleWindow()
-    if console and console == win32gui.GetForegroundWindow():
-        win32gui.ShowWindow(console, 6)
+    print("Ctrl+I: start/save screen 1 + keyboard/mouse. Win+F10: exit.", flush=True)
     print(f"数据目录 {args.output.resolve()}", flush=True)
     try:
         while recorder.running:
