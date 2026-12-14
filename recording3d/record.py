@@ -1,8 +1,9 @@
 """Record one foreground Windows game window and its native keyboard/mouse input."""
 
 import argparse
+import ctypes
 from datetime import datetime
-from fractions import Fraction
+from export import Actions, read_rows
 import json
 from pathlib import Path
 from queue import Full, Queue
@@ -17,17 +18,16 @@ from windows_input import BUTTONS, KEYS, RawInput, initial_buttons, now_us
 
 
 DEFAULT_OUTPUT = Path(__file__).resolve().parents[1] / "train-data-storage-folder-3d"
-TIME_BASE = Fraction(1, 1_000_000)
+INTERVAL_US = 300_000
 
 
 def write_row(stream, data):
     stream.write(json.dumps(data, ensure_ascii=False, separators=(",", ":")) + "\n")
 
 
-class VideoWriter:
-    def __init__(self, folder, fps):
+class ImageWriter:
+    def __init__(self, folder):
         self.folder = folder
-        self.fps = fps
         self.queue = Queue(maxsize=8)
         self.error = None
         self.count = 0
@@ -43,33 +43,20 @@ class VideoWriter:
 
     def run(self):
         try:
-            with av.open(str(self.folder / "gameplay.mp4"), "w") as video, (
-                    self.folder / "frames.jsonl").open("w", encoding="utf-8") as frames:
-                stream = None
+            images = self.folder / "images"
+            images.mkdir()
+            with (self.folder / "frames.jsonl").open("w", encoding="utf-8") as frames:
                 while (item := self.queue.get()) is not None:
                     stamp, segment, pixels = item
                     height, width = pixels.shape[:2]
-                    if stream is None:
-                        scale = min(1, 854 / width, 480 / height)
-                        width_out = max(2, min(width // 2, round(width * scale / 2)) * 2)
-                        height_out = max(2, min(height // 2, round(height * scale / 2)) * 2)
-                        stream = video.add_stream("libx264", rate=self.fps)
-                        stream.width, stream.height = width_out, height_out
-                        stream.pix_fmt = "yuv420p"
-                        stream.time_base = TIME_BASE
-                        stream.codec_context.time_base = TIME_BASE
-                        stream.options = {"preset": "ultrafast", "crf": "20", "tune": "zerolatency"}
+                    scale = min(1, 854 / width, 480 / height)
+                    path = f"images/{self.count:08d}.jpg"
                     frame = av.VideoFrame.from_ndarray(pixels, format="bgra")
-                    frame = frame.reformat(width=stream.width, height=stream.height, format=stream.pix_fmt)
-                    frame.pts, frame.time_base = stamp, TIME_BASE
-                    for packet in stream.encode(frame):
-                        video.mux(packet)
-                    write_row(frames, {"frame": self.count, "at_us": stamp, "segment": segment,
-                                       "source_width": width, "source_height": height})
+                    frame.reformat(width=max(2, round(width * scale / 2) * 2), height=max(2, round(height * scale / 2) * 2),
+                                   format="rgb24").to_image().save(self.folder / path, quality=90)
+                    write_row(frames, {"frame": self.count, "image": path, "at_us": stamp,
+                                       "segment": segment, "source_width": width, "source_height": height})
                     self.count += 1
-                if stream is not None:
-                    for packet in stream.encode():
-                        video.mux(packet)
         except Exception as exc:
             self.error = exc
 
@@ -83,18 +70,37 @@ class VideoWriter:
         self.thread.join()
 
 
+def save_labels(folder, segments):
+    count = 0
+    with (
+        (folder / "frames.jsonl").open(encoding="utf-8") as frames,
+        (folder / "macroEvents.jsonl").open(encoding="utf-8") as events,
+        (folder / "samples.jsonl").open("w", encoding="utf-8") as labels,
+    ):
+        actions = Actions(read_rows(events))
+        for frame in read_rows(frames):
+            segment = segments[frame["segment"]]
+            at = frame["at_us"]
+            if at + 600_000 > segment["end_us"]:
+                continue
+            write_row(labels, {"image": frame["image"], "at_us": at, "segment": segment["id"],
+                               "duration_ms": 600, **actions.make(segment, at, 600_000)})
+            count += 1
+    return count
+
+
 class Recording:
-    def __init__(self, hwnd, folder, fps):
-        self.hwnd, self.folder, self.fps = hwnd, folder, fps
+    def __init__(self, hwnd, folder):
+        self.hwnd, self.folder = hwnd, folder
         self.title = win32gui.GetWindowText(hwnd)
         self.start = now_us()
         self.segments = []
         self.active = None
         self.keys, self.buttons = set(), set()
-        self.bucket = -1
+        self.bucket = (-1, -1)
         self.last_stamp = -1
         self.closed = False
-        self.video = VideoWriter(folder, fps)
+        self.writer = ImageWriter(folder)
         self.events = (folder / "macroEvents.jsonl").open("w", encoding="utf-8")
         self.cursor = (folder / "mouseMoveToMacroEvents.jsonl").open("w", encoding="utf-8")
         capture = WindowsCapture(window_hwnd=hwnd, cursor_capture=False)
@@ -107,14 +113,14 @@ class Recording:
             captured = frame.timespan // 10
             # WGC provides QPC in 100 ns units, while perf_counter_ns uses the same clock.
             if abs(now_us() - captured) > 5_000_000:
-                self.video.error = RuntimeError("Game capture timestamps do not match the input clock")
+                self.writer.error = RuntimeError("Game capture timestamps do not match the input clock")
                 return
             stamp = captured - self.start
-            bucket = stamp * self.fps // 1_000_000
-            if stamp < segment["start_us"] or stamp <= self.last_stamp or bucket <= self.bucket:
+            bucket = (stamp - segment["start_us"]) // INTERVAL_US
+            if stamp < segment["start_us"] or stamp <= self.last_stamp or (segment["id"], bucket) <= self.bucket:
                 return
-            self.last_stamp, self.bucket = stamp, bucket
-            self.video.enqueue(stamp, segment["id"], frame.frame_buffer)
+            self.last_stamp, self.bucket = stamp, (segment["id"], bucket)
+            self.writer.enqueue(stamp, segment["id"], frame.frame_buffer)
 
         @capture.event
         def on_closed():
@@ -126,7 +132,7 @@ class Recording:
         except Exception:
             self.events.close()
             self.cursor.close()
-            self.video.finish()
+            self.writer.finish()
             raise
 
     def focus(self):
@@ -188,21 +194,24 @@ class Recording:
             if not self.control.is_finished():
                 self.control.stop()
         finally:
-            self.video.finish()
+            self.writer.finish()
             self.events.close()
             self.cursor.close()
-            metadata = {"format": "infect-vla-3d-v1", "title": self.title, "target_fps": self.fps,
-                        "frames": self.video.count, "dropped_frames": self.video.dropped,
+            metadata = {"format": "infect-vla-3d-jpeg-v2", "title": self.title, "interval_ms": 300,
+                        "frames": self.writer.count, "dropped_frames": self.writer.dropped,
                         "segments": self.segments,
-                        "error": str(self.video.error) if self.video.error else None}
+                        "error": str(self.writer.error) if self.writer.error else None}
             (self.folder / "session.json").write_text(json.dumps(metadata, ensure_ascii=False, indent=2),
                                                       encoding="utf-8")
-            print(f"已保存 {self.video.count} 张画面，编码丢帧 {self.video.dropped}。{self.folder}", flush=True)
+            if not self.writer.error:
+                count = save_labels(self.folder, self.segments)
+                print(f"已保存 {self.writer.count} 张 JPG，{count} 条标签，丢帧 {self.writer.dropped}。 {self.folder}", flush=True)
+
 
 
 class Recorder:
-    def __init__(self, output, fps):
-        self.output, self.fps = output, fps
+    def __init__(self, output):
+        self.output = output
         self.session = None
         self.running = True
         self.command = None
@@ -223,8 +232,8 @@ class Recorder:
         if self.session is not None:
             session, self.session = self.session, None
             session.finish()
-            if session.video.error:
-                print(f"录制错误：{session.video.error}", flush=True)
+            if session.writer.error:
+                print(f"录制错误：{session.writer.error}", flush=True)
 
     def poll(self):
         command, self.command = self.command, None
@@ -236,15 +245,15 @@ class Recorder:
             else:
                 hwnd = win32gui.GetForegroundWindow()
                 title = win32gui.GetWindowText(hwnd) if hwnd else ""
-                if not title:
+                if not title or win32gui.GetClassName(hwnd) in ("ConsoleWindowClass", "CASCADIA_HOSTING_WINDOW_CLASS", "PseudoConsoleWindow"):
                     print("请切到要录制的游戏窗口，再按 Ctrl+I。", flush=True)
                     return
                 folder = self.output / datetime.now().strftime("%Y%m%d-%H%M%S-%f")
                 folder.mkdir(parents=True)
-                self.session = Recording(hwnd, folder, self.fps)
+                self.session = Recording(hwnd, folder)
                 print(f"正在录制 {title}。切出游戏会暂停。", flush=True)
         if self.session is not None:
-            if self.session.closed or self.session.control.is_finished() or self.session.video.error:
+            if self.session.closed or self.session.control.is_finished() or self.session.writer.error:
                 self.stop()
             else:
                 self.session.focus()
@@ -253,11 +262,13 @@ class Recorder:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
-    parser.add_argument("--fps", type=int, choices=(30, 60), default=60)
     args = parser.parse_args()
-    recorder = Recorder(args.output, args.fps)
+    recorder = Recorder(args.output)
     raw = RawInput(recorder)
     print("切到游戏窗口，按 Ctrl+I 开始或停止录制。Win+F10 退出。", flush=True)
+    console = ctypes.windll.kernel32.GetConsoleWindow()
+    if console and console == win32gui.GetForegroundWindow():
+        win32gui.ShowWindow(console, 6)
     print(f"数据目录 {args.output.resolve()}", flush=True)
     try:
         while recorder.running:
