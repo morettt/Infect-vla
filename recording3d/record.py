@@ -1,6 +1,7 @@
 """Record the Windows desktop and its native keyboard/mouse input."""
 
 import argparse
+from border import RecordingBorder
 from datetime import datetime
 from export import Actions, read_rows
 import json
@@ -18,6 +19,7 @@ from windows_input import BUTTONS, KEYS, RawInput, initial_buttons, now_us
 
 DEFAULT_OUTPUT = Path(__file__).resolve().parents[1] / "train-data-storage-folder-3d"
 INTERVAL_US = 300_000
+MONITOR_INDEX = 1
 
 
 def write_row(stream, data):
@@ -101,7 +103,7 @@ class Recording:
         self.writer = ImageWriter(folder)
         self.events = (folder / "macroEvents.jsonl").open("w", encoding="utf-8")
         self.cursor = (folder / "mouseMoveToMacroEvents.jsonl").open("w", encoding="utf-8")
-        capture = WindowsCapture(monitor_index=1, cursor_capture=False)
+        capture = WindowsCapture(monitor_index=MONITOR_INDEX, cursor_capture=False)
 
         @capture.event
         def on_frame_arrived(frame, _control):
@@ -205,6 +207,7 @@ class Recording:
 class Recorder:
     def __init__(self, output):
         self.output = output
+        self.border = RecordingBorder()
         self.session = None
         self.running = True
         self.command = None
@@ -224,7 +227,10 @@ class Recorder:
     def stop(self):
         if self.session is not None:
             session, self.session = self.session, None
-            session.finish()
+            try:
+                self.border.hide()
+            finally:
+                session.finish()
             if session.writer.error:
                 print(f"录制错误：{session.writer.error}", flush=True)
 
@@ -239,6 +245,10 @@ class Recorder:
                 folder = self.output / datetime.now().strftime("%Y%m%d-%H%M%S-%f")
                 folder.mkdir(parents=True)
                 self.session = Recording(folder)
+                try:
+                    self.border.show(MONITOR_INDEX)
+                except (OSError, win32gui.error, IndexError) as exc:
+                    print(f"红框不可用，继续录制：{exc}", flush=True)
                 print("Recording screen 1 + keyboard/mouse. Ctrl+I to save.", flush=True)
         if self.session is not None:
             if self.session.closed or self.session.control.is_finished() or self.session.writer.error:
