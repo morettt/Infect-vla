@@ -1,6 +1,7 @@
 """Record one foreground Windows game window and its native keyboard/mouse input."""
 
 import argparse
+import ctypes
 from datetime import datetime
 from export import Actions, read_rows
 import json
@@ -244,7 +245,7 @@ class Recorder:
             else:
                 hwnd = win32gui.GetForegroundWindow()
                 title = win32gui.GetWindowText(hwnd) if hwnd else ""
-                if not title:
+                if not title or win32gui.GetClassName(hwnd) in ("ConsoleWindowClass", "CASCADIA_HOSTING_WINDOW_CLASS", "PseudoConsoleWindow"):
                     print("请切到要录制的游戏窗口，再按 Ctrl+I。", flush=True)
                     return
                 folder = self.output / datetime.now().strftime("%Y%m%d-%H%M%S-%f")
@@ -265,6 +266,9 @@ def main():
     recorder = Recorder(args.output)
     raw = RawInput(recorder)
     print("切到游戏窗口，按 Ctrl+I 开始或停止录制。Win+F10 退出。", flush=True)
+    console = ctypes.windll.kernel32.GetConsoleWindow()
+    if console and console == win32gui.GetForegroundWindow():
+        win32gui.ShowWindow(console, 6)
     print(f"数据目录 {args.output.resolve()}", flush=True)
     try:
         while recorder.running:
