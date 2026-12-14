@@ -237,7 +237,7 @@ class Recorder:
                 hwnd = win32gui.GetForegroundWindow()
                 title = win32gui.GetWindowText(hwnd) if hwnd else ""
                 if not title:
-                    print("请切到要录制的游戏窗口，再按 Win+F9。", flush=True)
+                    print("请切到要录制的游戏窗口，再按 Ctrl+I。", flush=True)
                     return
                 folder = self.output / datetime.now().strftime("%Y%m%d-%H%M%S-%f")
                 folder.mkdir(parents=True)
@@ -257,7 +257,7 @@ def main():
     args = parser.parse_args()
     recorder = Recorder(args.output, args.fps)
     raw = RawInput(recorder)
-    print("切到游戏窗口，按 Win+F9 开始或停止录制。Win+F10 退出。", flush=True)
+    print("切到游戏窗口，按 Ctrl+I 开始或停止录制。Win+F10 退出。", flush=True)
     print(f"数据目录 {args.output.resolve()}", flush=True)
     try:
         while recorder.running:
