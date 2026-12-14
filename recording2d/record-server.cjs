@@ -51,15 +51,23 @@ function createScreenCapture(onFrame, onFailure) {
   };
 }
 
+async function appendRun(run) {
+  await fs.mkdir(output, { recursive: true });
+  await fs.appendFile(runs, JSON.stringify(run) + "\n");
+}
+
 async function start() {
-  await fs.mkdir(images, { recursive: true });
   const rows = JSON.parse(await fs.readFile(data, "utf8").catch(error => {
     if (error.code !== "ENOENT") throw error;
     return "[]";
   }));
   if (!Array.isArray(rows)) throw new Error("data.json 应当是 JSON 数组");
   let index = 0;
-  for (const name of await fs.readdir(images)) {
+  const existing = await fs.readdir(images).catch(error => {
+    if (error.code !== "ENOENT") throw error;
+    return [];
+  });
+  for (const name of existing) {
     if (/^\d+\.(png|jpe?g)$/i.test(name)) index = Math.max(index, Number(path.parse(name).name));
   }
   let pending = Promise.resolve();
@@ -98,6 +106,7 @@ async function start() {
   }
 
   async function writeFrame(label, jpeg) {
+    if (index === 0) await fs.mkdir(images, { recursive: true });
     const name = `${String(++index).padStart(8, "0")}.jpg`;
     const { 时间戳, ...actions } = label;
     const image = path.join(images, name);
@@ -140,7 +149,7 @@ async function start() {
             res.writeHead(400).end("Invalid recording death");
             return;
           }
-          await fs.appendFile(runs, JSON.stringify(run) + "\n");
+          await appendRun(run);
           console.log("seed=%d stage=%d death=%d at=%d", run.seed, run.stage, run.count, run.at);
           res.writeHead(204).end();
           return;
@@ -152,7 +161,7 @@ async function start() {
           res.writeHead(400).end("Invalid recording run");
           return;
         }
-        await fs.appendFile(runs, JSON.stringify(run) + "\n");
+        await appendRun(run);
         const intervals = frameTiming.get(run.id)?.intervals ?? [];
         frameTiming.delete(run.id);
         intervals.sort((a, b) => a - b);
