@@ -27,7 +27,7 @@ class RecordingBorder:
             raise OSError("Recording border requires Windows 10 2004 or later")
         left, top, right, bottom = win32api.EnumDisplayMonitors()[monitor_index - 1][2]
         w, h = right - left, bottom - top
-        thickness = 3
+        thickness = 5
         flags = (wc.WS_EX_LAYERED | wc.WS_EX_TRANSPARENT | wc.WS_EX_TOOLWINDOW
                  | wc.WS_EX_NOACTIVATE | wc.WS_EX_TOPMOST)
         self.hwnd = gui.CreateWindowEx(flags, self.atom, "", wc.WS_POPUP,
