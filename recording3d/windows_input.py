@@ -16,6 +16,8 @@ KEYS.update({9: "Tab", 13: "Enter", 27: "Esc", 32: "Space",
 BUTTONS = {1: ("Left", 1), 4: ("Right", 2), 16: ("Middle", 4)}
 WM_INPUT = 0x00FF
 WM_HOTKEY = 0x0312
+MOD_CONTROL, MOD_WIN, MOD_NOREPEAT = 0x0002, 0x0008, 0x4000
+VK_I, VK_F10 = ord("I"), 0x79
 INPUTSINK = 0x100
 REMOVE = 1
 
@@ -66,8 +68,10 @@ def key_code(raw):
 def initial_buttons():
     down = lambda vk: win32api.GetAsyncKeyState(vk) & 0x8000
     keys = {vk for vk in KEYS if down(vk)}
+    if down(17):
+        keys.discard(VK_I)
     if down(91) or down(92):
-        keys.difference_update((120, 121))
+        keys.discard(VK_F10)
     return keys, {name for name, vk in BUTTONS.values() if down(vk)}
 
 
@@ -87,9 +91,10 @@ class RawInput:
         self.hotkeys = []
         try:
             self.register(INPUTSINK, self.hwnd)
-            for index, key in enumerate((120, 121), 1):  # Win+F9 / Win+F10
-                if not USER.RegisterHotKey(self.hwnd, index, 0x4008, key):
-                    raise OSError(f"Could not register Win+F{key - 111}")
+            shortcuts = ((MOD_CONTROL, VK_I, "Ctrl+I"), (MOD_WIN, VK_F10, "Win+F10"))
+            for index, (modifier, key, label) in enumerate(shortcuts, 1):
+                if not USER.RegisterHotKey(self.hwnd, index, MOD_NOREPEAT | modifier, key):
+                    raise OSError(f"Could not register {label}")
                 self.hotkeys.append(index)
         except Exception:
             self.close()
@@ -123,7 +128,9 @@ class RawInput:
                 if isinstance(data, RawKeyboard):
                     vk = key_code(data)
                     win_pressed = (win32api.GetAsyncKeyState(91) | win32api.GetAsyncKeyState(92)) & 0x8000
-                    if vk in KEYS and not (vk in (120, 121) and win_pressed):
+                    ctrl_pressed = win32api.GetAsyncKeyState(17) & 0x8000
+                    shortcut = (vk == VK_I and ctrl_pressed) or (vk == VK_F10 and win_pressed)
+                    if vk in KEYS and not shortcut:
                         self.callbacks.key(at, vk, not data.flags & 1)
                 elif isinstance(data, RawMouse):
                     self.callbacks.mouse(at, data, win32gui.GetCursorPos())
