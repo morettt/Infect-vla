@@ -346,6 +346,7 @@ def live(predictor):
     controls = Controls()
     stream = None
     target = None
+    retry_at = 0
     msg = wt.MSG()
 
     def pause():
@@ -375,43 +376,47 @@ def live(predictor):
                     pause()
                 else:
                     target = game_window()
+                    retry_at = 0
                     if target:
-                        log(f"已启动，定位到《只狼》窗口 {target} | Tab+O 暂停")
-                        if win32gui.IsIconic(target):
-                            log("游戏已最小化，窗口恢复后自动抓帧")
+                        log(f"正在抓取《只狼》窗口 {target} | Tab+O 暂停")
                     else:
                         log("未找到 sekiro.exe 游戏窗口")
             held = down
-            if target:
-                if not win32gui.IsWindow(target):
+            if target and clock() >= retry_at:
+                if not win32gui.IsWindow(target) or not matches_game(target, GAME):
                     target = None
                     log("游戏窗口已关闭")
-                elif not win32gui.IsIconic(target):
-                    if matches_game(target, GAME) and win32gui.GetClientRect(target)[2] > 0:
+                else:
+                    try:
+                        stream = Stream(target, predictor)
+                    except Exception as exc:
+                        log(f"WGC 抓帧失败：{exc}，1 秒后重试")
+                        retry_at = clock() + 1_000_000_000
+                    else:
                         scheduler = Scheduler()
                         focused = False
                         fresh_after = 0
-                        stream = Stream(target, predictor)
                         target = None
                         log("已启动抓屏，采集首组 5 帧")
             if stream:
-                if stream.plan is None and clock() - stream.origin > 5_000_000_000:
-                    stream.error = RuntimeError("5 秒内没有生成动作，请检查游戏窗口和画面")
+                last_frame = stream.frames[-1][1] if stream.frames else stream.origin
+                if clock() - last_frame > 2_000_000_000:
+                    stream.error = RuntimeError("WGC 连续 2 秒未返回新画面")
+                elif stream.plan is None and clock() - stream.origin > 5_000_000_000:
+                    stream.error = RuntimeError("未获取连续 5 帧有效游戏画面")
                 if stream.error:
-                    error = stream.error
-                    pause()
-                    log(error)
-                elif win32gui.GetForegroundWindow() != stream.hwnd or win32gui.IsIconic(stream.hwnd):
+                    controls.release()
+                    target = stream.hwnd
+                    log(f"{stream.error}，正在重新抓帧")
+                    stream.close()
+                    stream = None
+                    retry_at = clock() + 1_000_000_000
+                elif win32gui.GetForegroundWindow() != stream.hwnd:
                     if focused:
                         controls.release()
                         focused = False
                         scheduler = Scheduler()
                         log("已松键，后台推理中，不发送操作")
-                    if win32gui.IsIconic(stream.hwnd):
-                        target = stream.hwnd
-                        stream.close()
-                        stream = None
-                        log("游戏已最小化，窗口恢复后自动抓帧")
                 elif not focused:
                     focused = True
                     fresh_after = clock()
@@ -421,8 +426,8 @@ def live(predictor):
                     try:
                         scheduler.update(stream, controls, clock())
                     except RuntimeError as exc:
-                        pause()
-                        log(exc)
+                        controls.release()
+                        stream.error = exc
             time.sleep(.002)
     finally:
         pause()
