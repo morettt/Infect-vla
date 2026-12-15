@@ -56,8 +56,9 @@ class Actions:
         held = self.held.copy()
         events = iter(self.future)
         event = next(events, None)
-        keys, dx, dy, wheel = [], 0, 0, 0
+        keys, mouse_deltas, wheels = [], [], []
         for i in range(6):
+            dx = dy = wheel = 0
             cursor = start + duration * i // 6
             end = start + duration * (i + 1) // 6
             pressed = set()
@@ -80,7 +81,9 @@ class Actions:
             if end > cursor:
                 pressed.update(held)
             keys.append(sorted(pressed))
-        return {"dx": dx, "dy": dy, "wheel_delta": wheel, "keys": keys}
+            mouse_deltas.append([dx, dy])
+            wheels.append(wheel)
+        return {"mouse_deltas": mouse_deltas, "wheels": wheels, "keys": keys}
 
 
 def export(source, output, interval_ms=300, action_ms=600):

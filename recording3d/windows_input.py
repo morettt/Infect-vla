@@ -6,6 +6,8 @@ from time import perf_counter_ns
 
 import win32api
 import win32gui
+import win32process
+from pathlib import Path
 
 
 KEYS = {code: chr(code) for code in (*range(65, 91), *range(48, 58))}
@@ -17,7 +19,9 @@ BUTTONS = {1: ("Left", 1), 4: ("Right", 2), 16: ("Middle", 4)}
 WM_INPUT = 0x00FF
 WM_HOTKEY = 0x0312
 MOD_CONTROL, MOD_WIN, MOD_NOREPEAT = 0x0002, 0x0008, 0x4000
-VK_I, VK_F10 = ord("I"), 0x79
+VK_I, VK_F8, VK_F9, VK_F10 = ord("I"), 0x77, 0x78, 0x79
+SHORTCUTS = ((MOD_CONTROL, VK_I, "Ctrl+I"), (MOD_WIN, VK_F10, "Win+F10"),
+             (MOD_WIN, VK_F8, "Win+F8"), (MOD_WIN, VK_F9, "Win+F9"))
 INPUTSINK = 0x100
 REMOVE = 1
 
@@ -43,6 +47,37 @@ class RawMouse(ct.Structure):
 
 
 USER = ct.WinDLL("user32", use_last_error=True)
+USER.MsgWaitForMultipleObjectsEx.argtypes = [win.DWORD, ct.c_void_p, win.DWORD, win.DWORD, win.DWORD]
+USER.MsgWaitForMultipleObjectsEx.restype = win.DWORD
+query_image = ct.WinDLL("kernel32", use_last_error=True).QueryFullProcessImageNameW
+query_image.argtypes = [win.HANDLE, win.DWORD, win.LPWSTR, ct.POINTER(win.DWORD)]
+query_image.restype = win.BOOL
+
+
+def foreground_game(allowed):
+    hwnd = win32gui.GetForegroundWindow()
+    if not hwnd:
+        return None
+    try:
+        _, pid = win32process.GetWindowThreadProcessId(hwnd)
+        process = win32api.OpenProcess(0x1000, False, pid)  # QUERY_LIMITED_INFORMATION
+        try:
+            buf = ct.create_unicode_buffer(32768)
+            size = win.DWORD(len(buf))
+            if query_image(int(process), 0, buf, ct.byref(size)):
+                if Path(buf.value).name.casefold() in allowed and hwnd == win32gui.GetForegroundWindow():
+                    return hwnd
+        finally:
+            process.Close()
+    except win32gui.error:
+        pass
+    return None
+
+
+def wait_for_input():
+    # QS_ALLINPUT | MWMO_INPUTAVAILABLE: wake immediately even for already-seen messages.
+    if USER.MsgWaitForMultipleObjectsEx(0, None, 16, 0x04FF, 0x0004) == 0xFFFFFFFF:
+        raise ct.WinError(ct.get_last_error())
 USER.RegisterRawInputDevices.argtypes = [ct.POINTER(RawDevice), win.UINT, win.UINT]
 USER.RegisterRawInputDevices.restype = win.BOOL
 USER.GetRawInputData.argtypes = [win.HANDLE, win.UINT, ct.c_void_p, ct.POINTER(win.UINT), win.UINT]
@@ -71,7 +106,7 @@ def initial_buttons():
     if down(17):
         keys.discard(VK_I)
     if down(91) or down(92):
-        keys.discard(VK_F10)
+        keys.difference_update((VK_F8, VK_F9, VK_F10))
     return keys, {name for name, vk in BUTTONS.values() if down(vk)}
 
 
@@ -91,8 +126,7 @@ class RawInput:
         self.hotkeys = []
         try:
             self.register(INPUTSINK, self.hwnd)
-            shortcuts = ((MOD_CONTROL, VK_I, "Ctrl+I"), (MOD_WIN, VK_F10, "Win+F10"))
-            for index, (modifier, key, label) in enumerate(shortcuts, 1):
+            for index, (modifier, key, label) in enumerate(SHORTCUTS, 1):
                 if not USER.RegisterHotKey(self.hwnd, index, MOD_NOREPEAT | modifier, key):
                     raise OSError(f"Could not register {label}")
                 self.hotkeys.append(index)
@@ -129,7 +163,7 @@ class RawInput:
                     vk = key_code(data)
                     win_pressed = (win32api.GetAsyncKeyState(91) | win32api.GetAsyncKeyState(92)) & 0x8000
                     ctrl_pressed = win32api.GetAsyncKeyState(17) & 0x8000
-                    shortcut = (vk == VK_I and ctrl_pressed) or (vk == VK_F10 and win_pressed)
+                    shortcut = (vk == VK_I and ctrl_pressed) or (vk in (VK_F8, VK_F9, VK_F10) and win_pressed)
                     if vk in KEYS and not shortcut:
                         self.callbacks.key(at, vk, not data.flags & 1)
                 elif isinstance(data, RawMouse):
