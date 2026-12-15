@@ -15,7 +15,7 @@ Play-Model-Browser.bat
 
 ## BAT 用途
 
-- `Play-Sekiro.bat`：启动只狼 V1 推理，默认暂停。需本机安装 Conda、项目 ViT 权重和 `fine-tuning/sekiro-v1-output/ema_8.pt`。Tab+O 开始或暂停推理，F10 退出。程序不会切换或还原窗口。游戏在后台时只推理并记录日志，失焦立即松键，回到前台后使用新画面恢复操作。最小化期间没有可用画面，恢复后自动抓帧。配置见 `play/sekiro_live.json`。默认禁用中键。鼠标 argmax 在第 9、10 局验证时始终预测零位移，可选 mean 进行实验。终端耗时单位为毫秒，P50/P95 统计最近 100 次推理，frame-to-plan 包含采集等待。
+- `Play-Sekiro.bat`：启动只狼 V1 推理，默认暂停。需本机安装 Conda、项目 ViT 权重和 `fine-tuning/sekiro-v1-output/ema_8.pt`。Tab+O 开始或暂停推理，F10 退出。程序不会切换或还原窗口。游戏在后台时只推理并记录日志，失焦立即松键，回到前台后使用新画面恢复操作。无论窗口状态都直接请求抓帧。若 WGC 没有返回画面，程序自动重试，不会还原窗口。配置见 `play/sekiro_live.json`。默认禁用中键。鼠标 argmax 在第 9、10 局验证时始终预测零位移，可选 mean 进行实验。终端耗时单位为毫秒，P50/P95 统计最近 100 次推理，frame-to-plan 包含采集等待。
 
 - `Play-Model-Browser.bat`：打开游戏，让模型用浏览器里的游戏画面试玩。
 - `Play-Model.bat`：打开游戏，让模型用 Windows 显示器截图试玩。
