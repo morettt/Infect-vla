@@ -48,3 +48,17 @@ python fine-tuning/train_dt600.py
 新训练优先读取 V2 第 7 轮权重，缺失时依次查找第 6 轮和 `fine-tuning/initial/round0_ema_6.pt`。续训沿用原实验的起始权重。第二批共 100,000 张图、93,417 个窗口，按 100–600 ms 随机间隔抽取 5 张图，加入时间差和实际历史按键，预测 6 段各 100 ms 的动作。
 
 参数在 `config.yaml`，默认训练 8 轮，发布版对应 `fine-tuning/output/ema_7.pt`。两阶段均可重跑原命令从上一个完整轮次恢复。
+
+## 只狼 3D 行为克隆 V1
+
+在项目根目录执行以下命令。需要本地 ViT 权重和训练脚本中指定的十局录制。
+
+```bat
+conda activate infect-vla
+python fine-tuning/train_sekiro.py --smoke
+python -u fine-tuning/train_sekiro.py
+```
+
+前八局训练，末两局验证。每个清洗段按帧号连续取五张图，步长一帧。标签取最后一帧之后六步。冻结 ViT-B/16，每帧缓存 CLS 和 4×4 空间特征。三层 Transformer 用六个查询分别输出十键及两轴分桶。总损失为加权按键 BCE 加两轴交叉熵均值。验证时按键阈值为 0.5，鼠标按最高概率桶中心与未截断的真实值计算 MAE。
+
+输出目录为 `fine-tuning/sekiro-v1-output/`。每轮保存 `ema_k.pt`、`latest_checkpoint.pt` 和 `history.json`。中断后重新运行正式命令可复用缓存并从最近完整轮次恢复。单批检查不写入训练断点。
