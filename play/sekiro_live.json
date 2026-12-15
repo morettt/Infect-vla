@@ -1,0 +1,10 @@
+{
+  "checkpoint": "fine-tuning/sekiro-v1-output/ema_8.pt",
+  "disable_middle": true,
+  "mouse_decode": "argmax",
+  "thresholds": {
+    "W": 0.5, "A": 0.5, "S": 0.5, "D": 0.5, "R": 0.5,
+    "MouseLeft": 0.42, "MouseRight": 0.48,
+    "Space": 0.40, "LeftShift": 0.31, "MouseMiddle": 0.5
+  }
+}
