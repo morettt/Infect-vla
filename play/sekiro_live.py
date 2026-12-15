@@ -28,7 +28,7 @@ from windows_capture import WindowsCapture
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "fine-tuning"), str(ROOT / "recording3d")]
 from train_sekiro import Policy, KEYS, BINS, VISION, load_vision
-from windows_input import foreground_game, USER
+from windows_input import matches_game, USER
 from export import rejection
 
 STEP = 100_000_000  # QPC nanoseconds
@@ -241,14 +241,18 @@ class Stream:
                     if i in cache:
                         continue
                     h, w = pixels.shape[:2]
+                    if (w < 320 or h < 180) and self.plan is None:
+                        continue
                     if w < 320 or h < 180:
                         raise RuntimeError("Invalid game frame size")
                     image = av.VideoFrame.from_ndarray(pixels, format="bgra").reformat(
                         width=854, height=480, format="rgb24").to_image()
                     if rejection(image, (854, 480)):
+                        if self.plan is None:
+                            continue
                         raise RuntimeError("Black/white game frame")
                     cache[i] = self.predictor.encode(image)
-                if len(frames) < 5 or slot - frames[0][0] != 4:
+                if len(cache) < 5 or slot - frames[0][0] != 4:
                     continue
                 actions, scores = self.predictor.predict([cache[i] for i, _, _ in frames])
                 end = clock()
@@ -321,9 +325,35 @@ def toggle_down():
     return bool(USER.GetAsyncKeyState(0x09) & USER.GetAsyncKeyState(ord("O")) & 0x8000)
 
 
+def game_window():
+    # Prefer the game render window, even if minimized or another app has focus.
+    hwnd = win32gui.FindWindow("CSclass", "Sekiro")
+    if matches_game(hwnd, GAME):
+        return hwnd
+    candidates = []
+
+    def collect(h, _):
+        if win32gui.IsWindowVisible(h) and matches_game(h, GAME):
+            candidates.append(h)
+
+    win32gui.EnumWindows(collect, None)
+    return max(candidates, key=lambda h: win32gui.GetClientRect(h)[2], default=None)
+
+
+def activate_game(hwnd):
+    if win32gui.IsIconic(hwnd):
+        USER.ShowWindowAsync(wt.HWND(hwnd), 9)  # SW_RESTORE
+    if win32gui.GetForegroundWindow() != hwnd:
+        try:
+            win32gui.SetForegroundWindow(hwnd)
+        except win32gui.error:
+            log("Windows 未自动切换，切回游戏即可接管，无需再按快捷键")
+
+
 def live(predictor):
     controls = Controls()
     stream = None
+    target = None
     msg = wt.MSG()
 
     def pause():
@@ -339,7 +369,7 @@ def live(predictor):
 
     try:
         held = toggle_down()
-        log("[4/4] 就绪 | 游戏内 Tab+O 接管或暂停 | F10 退出")
+        log("[4/4] 就绪 | 全局 Tab+O 切回游戏并接管，再按暂停 | F10 退出")
         while True:
             while USER.PeekMessageW(ct.byref(msg), None, 0, 0, 1):
                 if msg.message == 0x12:
@@ -348,17 +378,27 @@ def live(predictor):
                 return
             down = toggle_down()
             if down and not held:
-                if stream:
+                if stream or target:
+                    target = None
                     pause()
                 else:
-                    hwnd = foreground_game(GAME)
-                    if hwnd and not win32gui.IsIconic(hwnd):
-                        scheduler = Scheduler()
-                        stream = Stream(hwnd, predictor)
-                        log("已启动抓屏，采集首组 5 帧")
+                    target = game_window()
+                    if target:
+                        log(f"已启动，定位到《只狼》窗口 {target} | Tab+O 取消")
+                        activate_game(target)
                     else:
-                        log("《只狼》不在前台，本次未接管")
+                        log("未找到 sekiro.exe 游戏窗口")
             held = down
+            if target:
+                if not win32gui.IsWindow(target):
+                    target = None
+                    log("游戏窗口已关闭")
+                elif win32gui.GetForegroundWindow() == target and not win32gui.IsIconic(target):
+                    if matches_game(target, GAME) and win32gui.GetClientRect(target)[2] > 0:
+                        scheduler = Scheduler()
+                        stream = Stream(target, predictor)
+                        target = None
+                        log("已启动抓屏，采集首组 5 帧")
             if stream:
                 if stream.plan is None and clock() - stream.origin > 5_000_000_000:
                     stream.error = RuntimeError("5 秒内没有生成动作，请检查游戏窗口和画面")
