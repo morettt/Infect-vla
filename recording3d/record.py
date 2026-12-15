@@ -16,7 +16,7 @@ import av
 from windows_capture import WindowsCapture
 import win32gui
 
-from windows_input import (BUTTONS, KEYS, RawInput, foreground_game, initial_buttons,
+from windows_input import (BUTTONS, KEYS, VK_TAB, RawInput, foreground_game, initial_buttons,
                            now_us, wait_for_input)
 
 
@@ -79,7 +79,9 @@ def save_labels(folder, segments):
         (folder / "macroEvents.jsonl").open(encoding="utf-8") as events,
         (folder / "samples.jsonl").open("w", encoding="utf-8") as labels,
     ):
-        actions = Actions(read_rows(events))
+        actions = Actions(event for event in read_rows(events)
+                          if not (event.get("keyCode") == VK_TAB and
+                                  event["at_us"] >= segments[event["segment"]].get("stop_tab_us", float("inf"))))
         for frame in read_rows(frames):
             segment = segments[frame["segment"]]
             at = frame["at_us"]
@@ -137,8 +139,10 @@ class Recording:
             self.writer.finish()
             raise
 
-    def begin(self):
+    def begin(self, ignored_keys):
         self.keys, self.buttons = initial_buttons()
+        self.keys.difference_update(ignored_keys)
+        self.tab_start = None
         segment = {"id": len(self.segments), "start_us": now_us() - self.start,
                    "held_keys": [KEYS[key] for key in sorted(self.keys)],
                    "held_buttons": sorted(self.buttons)}
@@ -161,6 +165,8 @@ class Recording:
             return
         if pressed:
             self.keys.add(vk)
+            if vk == VK_TAB:
+                self.tab_start = at - self.start
         else:
             self.keys.discard(vk)
         write_row(self.events, self.row(at, 0 if pressed else 1, keyCode=vk, key=KEYS[vk]))
@@ -225,6 +231,11 @@ class Recorder:
         self.commands = deque()
 
     def hotkey(self, command):
+        session = self.session
+        if command == 1 and session and session.active is not None and VK_TAB in session.keys:
+            # Keep the raw log intact but omit the final shortcut from training labels.
+            if session.tab_start is not None:
+                session.active["stop_tab_us"] = session.tab_start
         self.commands.append(command)
 
     def accept_input(self):
@@ -252,14 +263,14 @@ class Recorder:
     def start(self):
         hwnd = foreground_game(self.allowed)
         if not hwnd:
-            print("请切回白名单游戏再按 Ctrl+I。", flush=True)
+            print("请切回白名单游戏再按 Tab+I。", flush=True)
             return
         folder = self.output / datetime.now().strftime("%Y%m%d-%H%M%S-%f")
         folder.mkdir(parents=True)
         self.manual_pause = False
         self.session = Recording(folder, hwnd, self.interval_ms)
 
-    def poll(self):
+    def poll(self, ignored_keys):
         while self.commands:
             command = self.commands.popleft()
             if command == 2:
@@ -287,7 +298,7 @@ class Recorder:
                 self.border.hide()
                 print("已暂停", flush=True)
         elif session.active is None and foreground_game(self.allowed) == session.hwnd:
-            session.begin()
+            session.begin(ignored_keys)
             try:
                 monitor = win32api.MonitorFromWindow(session.hwnd, 2)
                 index = next(i for i, item in enumerate(win32api.EnumDisplayMonitors(), 1)
@@ -309,7 +320,7 @@ def main():
     allowed = {name.casefold() for name in (args.allow_process or ["sekiro.exe"])}
     recorder = Recorder(args.output.resolve(), allowed, args.interval_ms)
     raw = RawInput(recorder)
-    print("Ctrl+I: start/save | Win+F8: pause/resume | Win+F9: discard clip | Win+F10: save/exit", flush=True)
+    print("Tab+I: start/save | Win+F8: pause/resume | Win+F9: discard clip | Win+F10: save/exit", flush=True)
     print(f"数据目录 {args.output.resolve()}", flush=True)
     try:
         while recorder.running:
@@ -318,7 +329,7 @@ def main():
                 break
             if raw.error:
                 raise raw.error
-            recorder.poll()
+            recorder.poll(raw.consumed)
             if recorder.running:
                 wait_for_input()
     except KeyboardInterrupt:

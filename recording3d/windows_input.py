@@ -18,9 +18,10 @@ KEYS.update({9: "Tab", 13: "Enter", 27: "Esc", 32: "Space",
 BUTTONS = {1: ("Left", 1), 4: ("Right", 2), 16: ("Middle", 4)}
 WM_INPUT = 0x00FF
 WM_HOTKEY = 0x0312
-MOD_CONTROL, MOD_WIN, MOD_NOREPEAT = 0x0002, 0x0008, 0x4000
+MOD_WIN, MOD_NOREPEAT = 0x0008, 0x4000
+VK_TAB = 9
 VK_I, VK_F8, VK_F9, VK_F10 = ord("I"), 0x77, 0x78, 0x79
-SHORTCUTS = ((MOD_CONTROL, VK_I, "Ctrl+I"), (MOD_WIN, VK_F10, "Win+F10"),
+SHORTCUTS = ((MOD_WIN, VK_F10, "Win+F10"),
              (MOD_WIN, VK_F8, "Win+F8"), (MOD_WIN, VK_F9, "Win+F9"))
 INPUTSINK = 0x100
 REMOVE = 1
@@ -103,8 +104,6 @@ def key_code(raw):
 def initial_buttons():
     down = lambda vk: win32api.GetAsyncKeyState(vk) & 0x8000
     keys = {vk for vk in KEYS if down(vk)}
-    if down(17):
-        keys.discard(VK_I)
     if down(91) or down(92):
         keys.difference_update((VK_F8, VK_F9, VK_F10))
     return keys, {name for name, vk in BUTTONS.values() if down(vk)}
@@ -124,9 +123,11 @@ class RawInput:
                                            window_class.hInstance, None)
         self.buffer = ct.create_string_buffer(1024)
         self.hotkeys = []
+        self.tab_down = self.i_down = False
+        self.consumed = set()
         try:
             self.register(INPUTSINK, self.hwnd)
-            for index, (modifier, key, label) in enumerate(SHORTCUTS, 1):
+            for index, (modifier, key, label) in enumerate(SHORTCUTS, 2):
                 if not USER.RegisterHotKey(self.hwnd, index, MOD_NOREPEAT | modifier, key):
                     raise OSError(f"Could not register {label}")
                 self.hotkeys.append(index)
@@ -156,17 +157,30 @@ class RawInput:
             if msg == WM_HOTKEY:
                 self.callbacks.hotkey(wparam)
                 return 0
-            if msg == WM_INPUT and self.callbacks.accept_input():
+            if msg == WM_INPUT:
                 at = now_us()
                 data = self.packet(lparam)
                 if isinstance(data, RawKeyboard):
                     vk = key_code(data)
+                    pressed = not (data.flags & 1)
+                    # Tab is not a RegisterHotKey modifier. Track edges even while idle.
+                    if vk == VK_TAB:
+                        self.tab_down = pressed
+                    elif vk == VK_I:
+                        toggle = pressed and not self.i_down and self.tab_down
+                        self.i_down = pressed
+                        if toggle:
+                            self.consumed.update((VK_TAB, VK_I))
+                            self.callbacks.hotkey(1)
+                    if vk in self.consumed:
+                        if not pressed:
+                            self.consumed.discard(vk)
+                        return win32gui.DefWindowProc(hwnd, msg, wparam, lparam)
                     win_pressed = (win32api.GetAsyncKeyState(91) | win32api.GetAsyncKeyState(92)) & 0x8000
-                    ctrl_pressed = win32api.GetAsyncKeyState(17) & 0x8000
-                    shortcut = (vk == VK_I and ctrl_pressed) or (vk in (VK_F8, VK_F9, VK_F10) and win_pressed)
-                    if vk in KEYS and not shortcut:
-                        self.callbacks.key(at, vk, not data.flags & 1)
-                elif isinstance(data, RawMouse):
+                    shortcut = vk in (VK_F8, VK_F9, VK_F10) and win_pressed
+                    if vk in KEYS and not shortcut and self.callbacks.accept_input():
+                        self.callbacks.key(at, vk, pressed)
+                elif isinstance(data, RawMouse) and self.callbacks.accept_input():
                     self.callbacks.mouse(at, data, win32gui.GetCursorPos())
         except Exception as exc:
             self.error = exc
