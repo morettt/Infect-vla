@@ -195,7 +195,7 @@ class Stream:
         def on_frame_arrived(frame, _control):
             try:
                 stamp = frame.timespan * 100
-                if self.stop.is_set() or win32gui.GetForegroundWindow() != hwnd:
+                if self.stop.is_set():
                     return
                 if abs(clock() - stamp) > 5_000_000_000:
                     raise RuntimeError("WGC clock mismatch")
@@ -259,6 +259,8 @@ class Stream:
                 latency = (end-started)/1e6
                 latencies.append(latency)
                 self.plan = (stamp, actions, scores, slot)
+                if win32gui.GetForegroundWindow() != self.hwnd:
+                    log(f"[后台推理 #{slot} 不发送操作] {describe(scores, actions, 0)}")
                 p50, p95 = np.percentile(latencies, [50, 95])
                 log(f"[推理 #{slot}] infer={latency:.1f}ms P50={p50:.1f} P95={p95:.1f} "
                              f"frame-to-plan={(end-stamp)/1e6:.1f}ms skip={(end-stamp)//STEP}")
@@ -340,16 +342,6 @@ def game_window():
     return max(candidates, key=lambda h: win32gui.GetClientRect(h)[2], default=None)
 
 
-def activate_game(hwnd):
-    if win32gui.IsIconic(hwnd):
-        USER.ShowWindowAsync(wt.HWND(hwnd), 9)  # SW_RESTORE
-    if win32gui.GetForegroundWindow() != hwnd:
-        try:
-            win32gui.SetForegroundWindow(hwnd)
-        except win32gui.error:
-            log("Windows 未自动切换，切回游戏即可接管，无需再按快捷键")
-
-
 def live(predictor):
     controls = Controls()
     stream = None
@@ -369,7 +361,7 @@ def live(predictor):
 
     try:
         held = toggle_down()
-        log("[4/4] 就绪 | 全局 Tab+O 切回游戏并接管，再按暂停 | F10 退出")
+        log("[4/4] 就绪 | Tab+O 开始或暂停，不切换窗口 | F10 退出")
         while True:
             while USER.PeekMessageW(ct.byref(msg), None, 0, 0, 1):
                 if msg.message == 0x12:
@@ -384,8 +376,9 @@ def live(predictor):
                 else:
                     target = game_window()
                     if target:
-                        log(f"已启动，定位到《只狼》窗口 {target} | Tab+O 取消")
-                        activate_game(target)
+                        log(f"已启动，定位到《只狼》窗口 {target} | Tab+O 暂停")
+                        if win32gui.IsIconic(target):
+                            log("游戏已最小化，窗口恢复后自动抓帧")
                     else:
                         log("未找到 sekiro.exe 游戏窗口")
             held = down
@@ -393,22 +386,37 @@ def live(predictor):
                 if not win32gui.IsWindow(target):
                     target = None
                     log("游戏窗口已关闭")
-                elif win32gui.GetForegroundWindow() == target and not win32gui.IsIconic(target):
+                elif not win32gui.IsIconic(target):
                     if matches_game(target, GAME) and win32gui.GetClientRect(target)[2] > 0:
                         scheduler = Scheduler()
+                        focused = False
+                        fresh_after = 0
                         stream = Stream(target, predictor)
                         target = None
                         log("已启动抓屏，采集首组 5 帧")
             if stream:
                 if stream.plan is None and clock() - stream.origin > 5_000_000_000:
                     stream.error = RuntimeError("5 秒内没有生成动作，请检查游戏窗口和画面")
-                if win32gui.GetForegroundWindow() != stream.hwnd or stream.error:
+                if stream.error:
                     error = stream.error
                     pause()
-                    if error:
-                        log(error)
-                    else:
-                        log("游戏失去焦点，已释放按键")
+                    log(error)
+                elif win32gui.GetForegroundWindow() != stream.hwnd or win32gui.IsIconic(stream.hwnd):
+                    if focused:
+                        controls.release()
+                        focused = False
+                        scheduler = Scheduler()
+                        log("已松键，后台推理中，不发送操作")
+                    if win32gui.IsIconic(stream.hwnd):
+                        target = stream.hwnd
+                        stream.close()
+                        stream = None
+                        log("游戏已最小化，窗口恢复后自动抓帧")
+                elif not focused:
+                    focused = True
+                    fresh_after = clock()
+                elif stream.plan is None or stream.plan[0] < fresh_after:
+                    pass
                 else:
                     try:
                         scheduler.update(stream, controls, clock())
