@@ -1,5 +1,7 @@
-﻿"""Sekiro V1 live runner. Starts disarmed. Only the control thread sends input."""
+"""Sekiro V1 live runner. Starts disarmed. Only the control thread sends input."""
 import argparse
+import logging
+from datetime import datetime
 import ctypes as ct
 from ctypes import wintypes as wt
 from collections import deque
@@ -35,17 +37,30 @@ clock = time.perf_counter_ns
 messages = SimpleQueue()
 
 
+def log(text):
+    messages.put(f"{datetime.now():%H:%M:%S.%f} {text}")
+
+
+def describe(scores, actions, index):
+    keys, dx, dy = actions[index]
+    probs = " ".join(f"{k}={p:.2f}" for k, p in zip(KEYS, scores[index]))
+    return (f"第{index+1}步 {probs} | 过阈值={'+'.join(sorted(keys)) or '无'} "
+            f"鼠标=({dx},{dy})")
+
+
 def write_logs():
     # A paused terminal must never block the input/release loop.
     while True:
         message = messages.get()
+        if message is None:
+            return
         if isinstance(message, int):
             try:
                 winsound.Beep(message, 140)
             except RuntimeError:
                 pass
         else:
-            print(message, flush=True)
+            logging.info(message)
 
 
 class Predictor:
@@ -92,13 +107,14 @@ class Predictor:
         if not torch.cat([logits, x, y], -1).isfinite().all():
             raise ValueError("Nonfinite model output")
         result = []
-        for scores, dx, dy in zip(logits[0].sigmoid().tolist(), self.decode(x[0], 0),
+        probabilities = logits[0].sigmoid().tolist()
+        for scores, dx, dy in zip(probabilities, self.decode(x[0], 0),
                                   self.decode(y[0], 1)):
             keys = {k for k, p in zip(KEYS, scores) if p >= self.thresholds[k]}
             if self.disable_middle:
                 keys.discard("MouseMiddle")
             result.append((keys, dx, dy))
-        return result
+        return result, probabilities
 
 
 class Mouse(ct.Structure):
@@ -234,13 +250,13 @@ class Stream:
                     cache[i] = self.predictor.encode(image)
                 if len(frames) < 5 or slot - frames[0][0] != 4:
                     continue
-                actions = self.predictor.predict([cache[i] for i, _, _ in frames])
+                actions, scores = self.predictor.predict([cache[i] for i, _, _ in frames])
                 end = clock()
                 latency = (end-started)/1e6
                 latencies.append(latency)
-                self.plan = (stamp, actions)
+                self.plan = (stamp, actions, scores, slot)
                 p50, p95 = np.percentile(latencies, [50, 95])
-                messages.put(f"infer={latency:.1f}ms P50={p50:.1f} P95={p95:.1f} "
+                log(f"[推理 #{slot}] infer={latency:.1f}ms P50={p50:.1f} P95={p95:.1f} "
                              f"frame-to-plan={(end-stamp)/1e6:.1f}ms skip={(end-stamp)//STEP}")
         except Exception as exc:
             self.error = exc
@@ -249,7 +265,7 @@ class Stream:
 def select_step(plan, now):
     if plan is None:
         return None
-    stamp, actions = plan
+    stamp, actions = plan[:2]
     index = (now-stamp)//STEP
     if 0 <= index < len(actions):
         return actions[index]
@@ -263,33 +279,41 @@ class Scheduler:
         self.idle_since = None
 
     def update(self, stream, controls, now):
-        action = select_step(stream.plan, now)
+        plan = stream.plan
+        action = select_step(plan, now)
         if action is None:
-            if stream.plan is not None:
+            if plan is not None and now >= plan[0]:
                 raise RuntimeError("Action queue expired")
             return
         if now >= self.tick:
             keys, dx, dy = action
             if not self.tick:
                 messages.put(1100)
-                messages.put("AI 已接管 | Tab+O 暂停 | F10 退出")
+                log("AI 已接管 | Tab+O 暂停 | F10 退出")
             if keys or dx or dy:
                 self.idle_since = None
             elif self.idle_since is None:
                 self.idle_since = now
             elif now - self.idle_since >= 1_000_000_000:
-                messages.put("AI 正在推理，最近 1 秒模型没有输出动作")
+                log("AI 正在推理，最近 1 秒模型没有输出动作")
                 self.idle_since = now
+            stamp, actions, scores, slot = plan
+            log(f"[模型 #{slot}] {describe(scores, actions, (now-stamp)//STEP)}")
+            before = controls.held.copy()
             controls.apply(stream.hwnd, keys)
             self.tick = self.tick + STEP if 0 < self.tick <= now < self.tick + STEP else now + STEP
             self.move = (now, dx, dy, 0, 0)
-            messages.put(f"keys={'+'.join(sorted(keys)) or '-'} mouse=({dx},{dy})")
+            log(f"[执行 #{slot}] 按下={'+'.join(sorted(controls.held-before)) or '-'} "
+                f"松开={'+'.join(sorted(before-controls.held)) or '-'} "
+                f"当前按住={'+'.join(sorted(controls.held)) or '无'}")
         start, dx, dy, sent_x, sent_y = self.move
         fraction = min(1., (now-start+10_000_000)/STEP)
         x, y = round(fraction*dx), round(fraction*dy)
         if (x,y) != (sent_x,sent_y) and win32gui.GetForegroundWindow() == stream.hwnd:
             send(Input(0, Payload(mouse=Mouse(dx=x-sent_x, dy=y-sent_y, flags=1))))
             self.move = start, dx, dy, x, y
+            if (x, y) == (dx, dy):
+                log(f"[鼠标] 已发送相对位移 ({x},{y})")
 
 
 def toggle_down():
@@ -298,7 +322,6 @@ def toggle_down():
 
 
 def live(predictor):
-    threading.Thread(target=write_logs, daemon=True).start()
     controls = Controls()
     stream = None
     waiting_until = 0
@@ -314,11 +337,11 @@ def live(predictor):
             if old:
                 old.close()
         messages.put(440)
-        print("已暂停 | Tab+O 继续 | F10 退出", flush=True)
+        log("已暂停 | Tab+O 继续 | F10 退出")
 
     try:
         held = toggle_down()
-        print("就绪 | Tab+O 接管或暂停 | F10 退出", flush=True)
+        log("[4/4] 就绪，正在等待 Tab+O，尚未推理 | F10 退出")
         while True:
             while USER.PeekMessageW(ct.byref(msg), None, 0, 0, 1):
                 if msg.message == 0x12:
@@ -336,14 +359,14 @@ def live(predictor):
                     waiting_until = clock() + 10_000_000_000
                     focused_since = 0
                     messages.put(750)
-                    print("等待《只狼》前台窗口稳定 1 秒，10 秒超时 | Tab+O 取消", flush=True)
+                    log("等待《只狼》前台窗口稳定 1 秒，10 秒超时 | Tab+O 取消")
             held = down
             if waiting_until:
                 now = clock()
                 hwnd = foreground_game(GAME)
                 if now >= waiting_until:
                     waiting_until = 0
-                    print("等待超时，未接管。请切到游戏后重新按 Tab+O。")
+                    log("等待超时，未接管。请切到游戏后重新按 Tab+O。")
                     messages.put(440)
                 elif not hwnd or win32gui.IsIconic(hwnd):
                     focused_since = 0
@@ -353,7 +376,7 @@ def live(predictor):
                     waiting_until = 0
                     scheduler = Scheduler()
                     stream = Stream(hwnd, predictor)
-                    print("已识别《只狼》，正在采集 5 帧…", flush=True)
+                    log("已识别《只狼》，正在采集 5 帧…")
                 time.sleep(.015)
             if stream:
                 if stream.plan is None and clock() - stream.origin > 5_000_000_000:
@@ -362,15 +385,15 @@ def live(predictor):
                     error = stream.error
                     pause()
                     if error:
-                        print(error)
+                        log(error)
                     else:
-                        print("游戏失去焦点，已释放按键")
+                        log("游戏失去焦点，已释放按键")
                 else:
                     try:
                         scheduler.update(stream, controls, clock())
                     except RuntimeError as exc:
                         pause()
-                        print(exc)
+                        log(exc)
             time.sleep(.002)
     finally:
         pause()
@@ -390,7 +413,31 @@ def main():
             return
     USER.SetProcessDpiAwarenessContext(ct.c_void_p(-4))
     torch.set_num_threads(4)
-    predictor = Predictor(json.loads(args.config.read_text(encoding="utf-8-sig")))
+    folder = ROOT / "sekiro-logs"
+    folder.mkdir(exist_ok=True)
+    mode = "offline" if args.offline else "live"
+    path = folder / f"{mode}-{datetime.now():%Y%m%d-%H%M%S-%f}.log"
+    logging.basicConfig(level=logging.INFO, format="%(message)s", force=True,
+                        handlers=[logging.FileHandler(path, encoding="utf8"), logging.StreamHandler(sys.stdout)])
+    writer = threading.Thread(target=write_logs, daemon=True)
+    writer.start()
+    try:
+        run(args, path)
+    except Exception:
+        import traceback
+        log(traceback.format_exc())
+        raise
+    finally:
+        messages.put(None)
+        writer.join(timeout=3)
+
+
+def run(args, path):
+    config = json.loads(args.config.read_text(encoding="utf-8-sig"))
+    log(f"日志 {path}")
+    log(f"[3/4] 加载 {config['checkpoint']} 和 ViT | GPU {torch.cuda.get_device_name()}")
+    log(f"阈值 {config['thresholds']} | 禁用中键={config['disable_middle']} | 鼠标解码={config['mouse_decode']}")
+    predictor = Predictor(config)
     if args.offline:
         with (args.offline/"samples.jsonl").open(encoding="utf8") as rows:
             samples = [json.loads(next(rows)) for _ in range(5)]
@@ -398,7 +445,10 @@ def main():
         for row in samples:
             with Image.open(args.offline/row["image"]) as image:
                 views.append(predictor.encode(image.convert("RGB")))
-        print(predictor.predict(views))
+        actions, scores = predictor.predict(views)
+        log("[4/4] 离线模型预测，不发送操作")
+        for i in range(6):
+            log(describe(scores, actions, i))
         return
     # Warm up CUDA before any hotkeys are armed.
     feature = predictor.encode(Image.new("RGB", (854, 480)))
