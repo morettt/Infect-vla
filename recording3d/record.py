@@ -3,7 +3,7 @@
 import argparse
 from border import RecordingBorder
 from datetime import datetime
-from export import Actions, read_rows
+from export import export_jpegs, target_size
 import json
 from pathlib import Path
 from queue import Full, Queue
@@ -16,7 +16,7 @@ import av
 from windows_capture import WindowsCapture
 import win32gui
 
-from windows_input import (BUTTONS, KEYS, VK_TAB, RawInput, foreground_game, initial_buttons,
+from windows_input import (BUTTONS, KEYS, RawInput, foreground_game, initial_buttons,
                            now_us, wait_for_input)
 
 
@@ -51,10 +51,10 @@ class ImageWriter:
                 while (item := self.queue.get()) is not None:
                     stamp, segment, pixels = item
                     height, width = pixels.shape[:2]
-                    scale = min(1, 854 / width, 480 / height)
+                    out_w, out_h = target_size(width, height)
                     path = f"images/{self.count:08d}.jpg"
                     frame = av.VideoFrame.from_ndarray(pixels, format="bgra")
-                    frame.reformat(width=max(2, round(width * scale / 2) * 2), height=max(2, round(height * scale / 2) * 2),
+                    frame.reformat(width=out_w, height=out_h,
                                    format="rgb24").to_image().save(self.folder / path, quality=90)
                     write_row(frames, {"frame": self.count, "image": path, "at_us": stamp,
                                        "segment": segment, "source_width": width, "source_height": height})
@@ -72,27 +72,6 @@ class ImageWriter:
         self.thread.join()
 
 
-def save_labels(folder, segments):
-    count = 0
-    with (
-        (folder / "frames.jsonl").open(encoding="utf-8") as frames,
-        (folder / "macroEvents.jsonl").open(encoding="utf-8") as events,
-        (folder / "samples.jsonl").open("w", encoding="utf-8") as labels,
-    ):
-        actions = Actions(event for event in read_rows(events)
-                          if not (event.get("keyCode") == VK_TAB and
-                                  event["at_us"] >= segments[event["segment"]].get("stop_tab_us", float("inf"))))
-        for frame in read_rows(frames):
-            segment = segments[frame["segment"]]
-            at = frame["at_us"]
-            if at + 600_000 > segment["end_us"]:
-                continue
-            write_row(labels, {"image": frame["image"], "at_us": at, "segment": segment["id"],
-                               "duration_ms": 600, **actions.make(segment, at, 600_000)})
-            count += 1
-    return count
-
-
 class Recording:
     def __init__(self, folder, hwnd, interval_ms):
         self.hwnd = hwnd
@@ -105,6 +84,9 @@ class Recording:
         self.keys, self.buttons = set(), set()
         self.bucket = (-1, -1)
         self.last_stamp = -1
+        self.normal_size = None
+        self.size_breaks = []
+        self.resume_at = None
         self.closed = False
         self.writer = ImageWriter(folder)
         self.events = (folder / "macroEvents.jsonl").open("w", encoding="utf-8")
@@ -124,6 +106,13 @@ class Recording:
             bucket = (stamp - segment["start_us"]) // (interval_ms * 1000)
             if stamp < segment["start_us"] or stamp <= self.last_stamp or (segment["id"], bucket) <= self.bucket:
                 return
+            height, width = frame.frame_buffer.shape[:2]
+            size = (width, height)
+            if self.normal_size is None and width >= 320 and height >= 180:
+                self.normal_size = size
+            if size != self.normal_size:
+                self.size_breaks.append(stamp)
+                return
             self.last_stamp, self.bucket = stamp, (segment["id"], bucket)
             self.writer.enqueue(stamp, segment["id"], frame.frame_buffer)
 
@@ -142,7 +131,6 @@ class Recording:
     def begin(self, ignored_keys):
         self.keys, self.buttons = initial_buttons()
         self.keys.difference_update(ignored_keys)
-        self.tab_start = None
         segment = {"id": len(self.segments), "start_us": now_us() - self.start,
                    "held_keys": [KEYS[key] for key in sorted(self.keys)],
                    "held_buttons": sorted(self.buttons)}
@@ -165,8 +153,6 @@ class Recording:
             return
         if pressed:
             self.keys.add(vk)
-            if vk == VK_TAB:
-                self.tab_start = at - self.start
         else:
             self.keys.discard(vk)
         write_row(self.events, self.row(at, 0 if pressed else 1, keyCode=vk, key=KEYS[vk]))
@@ -210,12 +196,12 @@ class Recording:
         print(f"采集 {saved + dropped} 帧，保存 {saved} 帧，队列丢帧 {dropped}。", flush=True)
         metadata = {"format": "infect-vla-3d-jpeg-v3", "window_hwnd": self.hwnd,
                     "interval_ms": self.interval_ms, "frames": saved, "dropped_frames": dropped,
-                    "segments": self.segments,
+                    "segments": self.segments, "size_breaks_us": self.size_breaks,
                     "error": str(self.writer.error) if self.writer.error else None}
         (self.folder / "session.json").write_text(json.dumps(metadata, ensure_ascii=False, indent=2),
                                                   encoding="utf-8")
         if not self.writer.error:
-            count = save_labels(self.folder, self.segments)
+            count = export_jpegs(self.folder, metadata)["samples"]
             print(f"已保存 {count} 条标签。 {self.folder}", flush=True)
 
 
@@ -231,11 +217,6 @@ class Recorder:
         self.commands = deque()
 
     def hotkey(self, command):
-        session = self.session
-        if command == 1 and session and session.active is not None and VK_TAB in session.keys:
-            # Keep the raw log intact but omit the final shortcut from training labels.
-            if session.tab_start is not None:
-                session.active["stop_tab_us"] = session.tab_start
         self.commands.append(command)
 
     def accept_input(self):
@@ -292,12 +273,24 @@ class Recorder:
         if session.closed or session.control.is_finished() or session.writer.error:
             self.stop()
             return
-        if self.manual_pause or win32gui.GetForegroundWindow() != session.hwnd:
+        unfocused = win32gui.GetForegroundWindow() != session.hwnd
+        if self.manual_pause or unfocused:
+            if unfocused:
+                session.resume_at = 0
             if session.active is not None:
                 session.pause()
                 self.border.hide()
                 print("已暂停", flush=True)
-        elif session.active is None and foreground_game(self.allowed) == session.hwnd:
+        elif session.active is None:
+            if session.resume_at is not None:
+                if session.resume_at == 0:
+                    session.resume_at = now_us() + 1_000_000
+                if now_us() < session.resume_at:
+                    return
+            if foreground_game(self.allowed) != session.hwnd:
+                session.resume_at = 0
+                return
+            session.resume_at = None
             session.begin(ignored_keys)
             try:
                 monitor = win32api.MonitorFromWindow(session.hwnd, 2)
