@@ -9,3 +9,4 @@ play-model-error.log
 *.pth
 /train-data-storage-folder-new/
 /train-data-storage-folder-3d/
+/fine-tuning/sekiro-v1-output/
