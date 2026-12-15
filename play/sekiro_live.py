@@ -324,8 +324,6 @@ def toggle_down():
 def live(predictor):
     controls = Controls()
     stream = None
-    waiting_until = 0
-    focused_since = 0
     msg = wt.MSG()
 
     def pause():
@@ -341,7 +339,7 @@ def live(predictor):
 
     try:
         held = toggle_down()
-        log("[4/4] 就绪，正在等待 Tab+O，尚未推理 | F10 退出")
+        log("[4/4] 就绪 | 游戏内 Tab+O 接管或暂停 | F10 退出")
         while True:
             while USER.PeekMessageW(ct.byref(msg), None, 0, 0, 1):
                 if msg.message == 0x12:
@@ -352,32 +350,15 @@ def live(predictor):
             if down and not held:
                 if stream:
                     pause()
-                elif waiting_until:
-                    waiting_until = 0
-                    pause()
                 else:
-                    waiting_until = clock() + 10_000_000_000
-                    focused_since = 0
-                    messages.put(750)
-                    log("等待《只狼》前台窗口稳定 1 秒，10 秒超时 | Tab+O 取消")
+                    hwnd = foreground_game(GAME)
+                    if hwnd and not win32gui.IsIconic(hwnd):
+                        scheduler = Scheduler()
+                        stream = Stream(hwnd, predictor)
+                        log("已启动抓屏，采集首组 5 帧")
+                    else:
+                        log("《只狼》不在前台，本次未接管")
             held = down
-            if waiting_until:
-                now = clock()
-                hwnd = foreground_game(GAME)
-                if now >= waiting_until:
-                    waiting_until = 0
-                    log("等待超时，未接管。请切到游戏后重新按 Tab+O。")
-                    messages.put(440)
-                elif not hwnd or win32gui.IsIconic(hwnd):
-                    focused_since = 0
-                elif not focused_since:
-                    focused_since = now
-                elif now - focused_since >= 1_000_000_000 and not held:
-                    waiting_until = 0
-                    scheduler = Scheduler()
-                    stream = Stream(hwnd, predictor)
-                    log("已识别《只狼》，正在采集 5 帧…")
-                time.sleep(.015)
             if stream:
                 if stream.plan is None and clock() - stream.origin > 5_000_000_000:
                     stream.error = RuntimeError("5 秒内没有生成动作，请检查游戏窗口和画面")
