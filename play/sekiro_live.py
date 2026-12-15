@@ -18,6 +18,9 @@ import torch
 import torch.nn.functional as F
 from torchvision.transforms.functional import pil_to_tensor
 import win32gui
+import win32api
+import win32event
+import winerror
 from windows_capture import WindowsCapture
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -300,7 +303,6 @@ def live(predictor):
     stream = None
     waiting_until = 0
     focused_since = 0
-    registered = False
     msg = wt.MSG()
 
     def pause():
@@ -315,15 +317,14 @@ def live(predictor):
         print("已暂停 | Tab+O 继续 | F10 退出", flush=True)
 
     try:
-        registered = USER.RegisterHotKey(None, 0x79, 0x4000, 0x79)
-        if not registered:
-            raise OSError("F10 unavailable. Close any previous runner.")
         held = toggle_down()
         print("就绪 | Tab+O 接管或暂停 | F10 退出", flush=True)
         while True:
             while USER.PeekMessageW(ct.byref(msg), None, 0, 0, 1):
-                if msg.message == 0x12 or (msg.message == 0x312 and msg.wParam == 0x79):
+                if msg.message == 0x12:
                     return
+            if USER.GetAsyncKeyState(0x79) & 0x8000:
+                return
             down = toggle_down()
             if down and not held:
                 if stream:
@@ -372,11 +373,7 @@ def live(predictor):
                         print(exc)
             time.sleep(.002)
     finally:
-        try:
-            pause()
-        finally:
-            if registered:
-                USER.UnregisterHotKey(None, 0x79)
+        pause()
 
 
 def main():
@@ -384,6 +381,13 @@ def main():
     parser.add_argument("--config", type=Path, default=Path(__file__).with_suffix(".json"))
     parser.add_argument("--offline", type=Path, help="Check five recorded JPGs without input or capture")
     args = parser.parse_args()
+    if not args.offline:
+        # Keep this handle alive for the entire run, including GPU warmup.
+        instance = win32event.CreateMutex(None, False, r"Local\InfectVLA_SekiroLive")
+        if win32api.GetLastError() == winerror.ERROR_ALREADY_EXISTS:
+            print("接管程序已在运行，无需重复启动。Tab+O 切换，F10 退出。", flush=True)
+            time.sleep(2)
+            return
     USER.SetProcessDpiAwarenessContext(ct.c_void_p(-4))
     torch.set_num_threads(4)
     predictor = Predictor(json.loads(args.config.read_text(encoding="utf-8-sig")))
