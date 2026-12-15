@@ -9,6 +9,7 @@ from queue import SimpleQueue
 import sys
 import threading
 import time
+import winsound
 
 import av
 import numpy as np
@@ -34,7 +35,14 @@ messages = SimpleQueue()
 def write_logs():
     # A paused terminal must never block the input/release loop.
     while True:
-        print(messages.get(), flush=True)
+        message = messages.get()
+        if isinstance(message, int):
+            try:
+                winsound.Beep(message, 140)
+            except RuntimeError:
+                pass
+        else:
+            print(message, flush=True)
 
 
 class Predictor:
@@ -249,6 +257,7 @@ class Scheduler:
     def __init__(self):
         self.tick = 0
         self.move = None
+        self.idle_since = None
 
     def update(self, stream, controls, now):
         action = select_step(stream.plan, now)
@@ -258,6 +267,16 @@ class Scheduler:
             return
         if now >= self.tick:
             keys, dx, dy = action
+            if not self.tick:
+                messages.put(1100)
+                messages.put("AI 已接管 | Tab+O 暂停 | F10 退出")
+            if keys or dx or dy:
+                self.idle_since = None
+            elif self.idle_since is None:
+                self.idle_since = now
+            elif now - self.idle_since >= 1_000_000_000:
+                messages.put("AI 正在推理，最近 1 秒模型没有输出动作")
+                self.idle_since = now
             controls.apply(stream.hwnd, keys)
             self.tick = self.tick + STEP if 0 < self.tick <= now < self.tick + STEP else now + STEP
             self.move = (now, dx, dy, 0, 0)
@@ -279,6 +298,8 @@ def live(predictor):
     threading.Thread(target=write_logs, daemon=True).start()
     controls = Controls()
     stream = None
+    waiting_until = 0
+    focused_since = 0
     registered = False
     msg = wt.MSG()
 
@@ -290,14 +311,15 @@ def live(predictor):
         finally:
             if old:
                 old.close()
-        print("PAUSED | Tab+O resume | F10 exit", flush=True)
+        messages.put(440)
+        print("已暂停 | Tab+O 继续 | F10 退出", flush=True)
 
     try:
         registered = USER.RegisterHotKey(None, 0x79, 0x4000, 0x79)
         if not registered:
             raise OSError("F10 unavailable. Close any previous runner.")
         held = toggle_down()
-        print("READY | Tab+O toggle in Sekiro | F10 exit", flush=True)
+        print("就绪 | Tab+O 接管或暂停 | F10 退出", flush=True)
         while True:
             while USER.PeekMessageW(ct.byref(msg), None, 0, 0, 1):
                 if msg.message == 0x12 or (msg.message == 0x312 and msg.wParam == 0x79):
@@ -306,21 +328,42 @@ def live(predictor):
             if down and not held:
                 if stream:
                     pause()
+                elif waiting_until:
+                    waiting_until = 0
+                    pause()
                 else:
-                    hwnd = foreground_game(GAME)
-                    if hwnd:
-                        scheduler = Scheduler()
-                        stream = Stream(hwnd, predictor)
-                        print("ACTIVE | waiting for 5 frames", flush=True)
-                    else:
-                        print("Focus sekiro.exe first")
+                    waiting_until = clock() + 10_000_000_000
+                    focused_since = 0
+                    messages.put(750)
+                    print("等待《只狼》前台窗口稳定 1 秒，10 秒超时 | Tab+O 取消", flush=True)
             held = down
+            if waiting_until:
+                now = clock()
+                hwnd = foreground_game(GAME)
+                if now >= waiting_until:
+                    waiting_until = 0
+                    print("等待超时，未接管。请切到游戏后重新按 Tab+O。")
+                    messages.put(440)
+                elif not hwnd or win32gui.IsIconic(hwnd):
+                    focused_since = 0
+                elif not focused_since:
+                    focused_since = now
+                elif now - focused_since >= 1_000_000_000 and not held:
+                    waiting_until = 0
+                    scheduler = Scheduler()
+                    stream = Stream(hwnd, predictor)
+                    print("已识别《只狼》，正在采集 5 帧…", flush=True)
+                time.sleep(.015)
             if stream:
+                if stream.plan is None and clock() - stream.origin > 5_000_000_000:
+                    stream.error = RuntimeError("5 秒内没有生成动作，请检查游戏窗口和画面")
                 if win32gui.GetForegroundWindow() != stream.hwnd or stream.error:
                     error = stream.error
                     pause()
                     if error:
                         print(error)
+                    else:
+                        print("游戏失去焦点，已释放按键")
                 else:
                     try:
                         scheduler.update(stream, controls, clock())
