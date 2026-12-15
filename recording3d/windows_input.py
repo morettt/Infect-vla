@@ -57,8 +57,14 @@ query_image.restype = win.BOOL
 
 def foreground_game(allowed):
     hwnd = win32gui.GetForegroundWindow()
+    if matches_game(hwnd, allowed) and hwnd == win32gui.GetForegroundWindow():
+        return hwnd
+    return None
+
+
+def matches_game(hwnd, allowed):
     if not hwnd:
-        return None
+        return False
     try:
         _, pid = win32process.GetWindowThreadProcessId(hwnd)
         process = win32api.OpenProcess(0x1000, False, pid)  # QUERY_LIMITED_INFORMATION
@@ -66,13 +72,12 @@ def foreground_game(allowed):
             buf = ct.create_unicode_buffer(32768)
             size = win.DWORD(len(buf))
             if query_image(int(process), 0, buf, ct.byref(size)):
-                if Path(buf.value).name.casefold() in allowed and hwnd == win32gui.GetForegroundWindow():
-                    return hwnd
+                return Path(buf.value).name.casefold() in allowed
         finally:
             process.Close()
     except win32gui.error:
         pass
-    return None
+    return False
 
 
 def wait_for_input():
