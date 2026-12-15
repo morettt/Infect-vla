@@ -270,11 +270,16 @@ class Scheduler:
             self.move = start, dx, dy, x, y
 
 
+def toggle_down():
+    # Tab is not a Windows RegisterHotKey modifier.
+    return bool(USER.GetAsyncKeyState(0x09) & USER.GetAsyncKeyState(ord("O")) & 0x8000)
+
+
 def live(predictor):
     threading.Thread(target=write_logs, daemon=True).start()
     controls = Controls()
     stream = None
-    registered = []
+    registered = False
     msg = wt.MSG()
 
     def pause():
@@ -285,29 +290,31 @@ def live(predictor):
         finally:
             if old:
                 old.close()
-        print("PAUSED | F8 resume | F10 exit", flush=True)
+        print("PAUSED | Tab+O resume | F10 exit", flush=True)
 
     try:
-        for vk in (0x77, 0x79):
-            if not USER.RegisterHotKey(None, vk, 0x4000, vk):
-                raise OSError(f"Hotkey F{vk-0x6f} unavailable")
-            registered.append(vk)
-        print("READY | F8 toggle in Sekiro | F10 exit", flush=True)
+        registered = USER.RegisterHotKey(None, 0x79, 0x4000, 0x79)
+        if not registered:
+            raise OSError("F10 unavailable. Close any previous runner.")
+        held = toggle_down()
+        print("READY | Tab+O toggle in Sekiro | F10 exit", flush=True)
         while True:
             while USER.PeekMessageW(ct.byref(msg), None, 0, 0, 1):
                 if msg.message == 0x12 or (msg.message == 0x312 and msg.wParam == 0x79):
                     return
-                if msg.message == 0x312 and msg.wParam == 0x77:
-                    if stream:
-                        pause()
+            down = toggle_down()
+            if down and not held:
+                if stream:
+                    pause()
+                else:
+                    hwnd = foreground_game(GAME)
+                    if hwnd:
+                        scheduler = Scheduler()
+                        stream = Stream(hwnd, predictor)
+                        print("ACTIVE | waiting for 5 frames", flush=True)
                     else:
-                        hwnd = foreground_game(GAME)
-                        if hwnd:
-                            scheduler = Scheduler()
-                            stream = Stream(hwnd, predictor)
-                            print("ACTIVE | waiting for 5 frames", flush=True)
-                        else:
-                            print("Focus sekiro.exe first")
+                        print("Focus sekiro.exe first")
+            held = down
             if stream:
                 if win32gui.GetForegroundWindow() != stream.hwnd or stream.error:
                     error = stream.error
@@ -325,8 +332,8 @@ def live(predictor):
         try:
             pause()
         finally:
-            for vk in registered:
-                USER.UnregisterHotKey(None, vk)
+            if registered:
+                USER.UnregisterHotKey(None, 0x79)
 
 
 def main():
