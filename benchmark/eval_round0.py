@@ -65,7 +65,7 @@ class Round0Predictor(Predictor):
 
 
 def evaluate(checkpoint, workers):
-    directory = checkpoint.parent / "benchmark36" / checkpoint.stem
+    directory = checkpoint.parent / "benchmark36_unique" / checkpoint.stem
     directory.mkdir(parents=True, exist_ok=True)
     plan_path = bench.BENCH / "plan.json"
     conditions = {
