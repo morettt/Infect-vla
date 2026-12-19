@@ -272,7 +272,7 @@ def main():
     parser.add_argument("checkpoint", nargs="?", type=Path)
     parser.add_argument("--cases", nargs="+", choices=tuple(dict.fromkeys((*CASES, *JITTER_CASES))), default=CASES)
     parser.add_argument("--workers", type=int, default=4)
-    parser.add_argument("--output", type=Path, default=BENCH.parent / "benchmark-results")
+    parser.add_argument("--output", type=Path, default=BENCH.parent / "benchmark-results" / "unique36")
     args = parser.parse_args()
     if args.workers < 1:
         parser.error("--workers must be positive")
